@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.1 – 2026-12-12
+
+- Sichtbare Ablagezone «Dateien hochladen» im Detailbereich (wenn keine Datei
+  gewählt ist): Dateien hineinziehen oder antippen, um sie auszuwählen. Gilt wie
+  der Knopf «Hochladen» für den geöffneten Ordner der Mediathek.
+
 ## 1.5.0 – 2026-12-12
 
 - **Hochladen im Medienarchiv:** Dateien auf die Dateiansicht ziehen und ablegen

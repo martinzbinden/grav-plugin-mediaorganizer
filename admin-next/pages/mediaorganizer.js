@@ -298,6 +298,9 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
 .hochlade ul { margin: .35rem 0 0; padding-left: 1.1rem; font-size: .76rem; color: #b91c1c; }
 .hochlade .gut { color: var(--akzent); font-weight: 600; }
 .btn.hoch { white-space: nowrap; }
+.ablage { display: flex; flex-direction: column; gap: .25rem; align-items: center; text-align: center; padding: 1.1rem .8rem; margin: .5rem 0 .9rem; border: 2px dashed var(--akzent); border-radius: .6rem; color: var(--akzent); cursor: pointer; background: color-mix(in srgb, var(--akzent) 5%, transparent); }
+.ablage span { color: var(--leise); font-size: .78rem; }
+.ablage:hover, .ablage:focus-visible, .ablage.an { background: color-mix(in srgb, var(--akzent) 16%, transparent); outline: none; }
 /* Breit: Ordner/Details nach Wahl ausgeblendet */
 @container mo (min-width: 901px) {
   .body.ohnebaum { --bw: 0px; } .body.ohnebaum .baum { display: none; }
@@ -741,9 +744,19 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
         const g = this._gewaehlt;
         if (!g.length) {
             const l = this._liste || [];
-            d.innerHTML = `<h3>${this.esc(this._wurzelName || 'Medien')}</h3><p class="leise">Datei anklicken für Details. Strg/⌘-Klick oder Umschalt-Klick wählt mehrere Dateien für Massenbearbeitung, ZIP oder Optimierung. Doppelklick oder Enter öffnet ein Bild im Vollbild bzw. lädt eine andere Datei herunter.</p>
+            const zone = this._hochladenErlaubt() ? `<div class="ablage" tabindex="0" role="button"><strong>⬆ Dateien hochladen</strong><span>Hierher ziehen oder antippen.<br>Sie landen in «${this.esc(this._ordner || this._wurzelName || 'Medien')}».</span></div>` : '';
+            d.innerHTML = `<h3>${this.esc(this._wurzelName || 'Medien')}</h3>${zone}<p class="leise">Datei anklicken für Details. Strg/⌘-Klick oder Umschalt-Klick wählt mehrere Dateien für Massenbearbeitung, ZIP oder Optimierung. Doppelklick oder Enter öffnet ein Bild im Vollbild bzw. lädt eine andere Datei herunter.</p>
                 ${l.length ? `<div class="knoepfe"><button class="btn zipordner">Ordner als ZIP${this.#prefs.rekursiv ? ' (inkl. Unterordner)' : ''}</button></div>` : ''}`;
             d.querySelector('.zipordner')?.addEventListener('click', ev => this._zip(this.#prefs.rekursiv ? null : l.map(i => i.path), ev.target));
+            const z = d.querySelector('.ablage');
+            if (z) {
+                z.addEventListener('click', () => this.$('.dateiwahl').click());
+                z.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); this.$('.dateiwahl').click(); } });
+                const mitDateien = ev => [...(ev.dataTransfer?.types || [])].includes('Files');
+                z.addEventListener('dragover', ev => { if (mitDateien(ev)) { ev.preventDefault(); z.classList.add('an'); } });
+                z.addEventListener('dragleave', () => z.classList.remove('an'));
+                z.addEventListener('drop', ev => { if (!mitDateien(ev)) return; ev.preventDefault(); z.classList.remove('an'); this._hochladen([...ev.dataTransfer.files]); });
+            }
             return;
         }
         if (g.length === 1) return g[0].typ === 'bild' ? this._detailEinzeln(g[0]) : this._detailDatei(g[0]);
