@@ -5,9 +5,11 @@
 - Sichtbare Ablagezone «Dateien hochladen» im Detailbereich (wenn keine Datei
   gewählt ist): Dateien hineinziehen oder antippen, um sie auszuwählen. Gilt wie
   der Knopf «Hochladen» für den geöffneten Ordner der Mediathek.
-- Knopf «🕒 Neueste» (und Sortierung «Zuletzt hinzugefügt/geändert»): zeigt die
-  zuletzt hinzugefügten Dateien aller Ordner zuerst, mit Ordner und Datum;
-  nochmal antippen kehrt zur vorigen Sortierung zurück.
+- Sortierung «Zuletzt hinzugefügt» und «Zuletzt verändert» im Dropdown, dazu der
+  Knopf «🕒 Neueste» (zuletzt hinzugefügte Dateien aller Ordner zuerst, mit Ordner
+  und Datum; nochmal antippen = zurück). «Hinzugefügt» wird beim Hochladen im
+  Medienarchiv in der `.meta.yaml` der Datei vermerkt (`hinzugefuegt`); für ältere
+  oder anders abgelegte Dateien gilt ersatzweise das Änderungsdatum.
 - Korrektur: Die Suche nach PHP-Code im Dateianfang lehnte echte Fotos ab (Fehlalarm,
   z. B. bei Fotos von Google Fotos). Sie gilt jetzt nur noch für SVG; Bilder, PDF, ZIP
   und Office-Dateien werden über Endung und Dateikopf geprüft, PHP-Endungen

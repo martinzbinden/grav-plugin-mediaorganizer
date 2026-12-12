@@ -220,7 +220,7 @@ class ApiController extends AbstractApiController
         return [
             'path' => $rel, 'ordner' => dirname($rel) === '.' ? '' : dirname($rel), 'file' => basename($f), 'typ' => $typ,
             'ext' => strtoupper(pathinfo($f, PATHINFO_EXTENSION)),
-            'size' => filesize($f), 'mtime' => filemtime($f), 'width' => $info[0], 'height' => $info[1],
+            'size' => filesize($f), 'mtime' => filemtime($f), 'added' => (int) ($meta['hinzugefuegt'] ?? filemtime($f)), 'width' => $info[0], 'height' => $info[1],
             'title' => $meta['title'] ?? null, 'alt' => $meta['alt'] ?? null, 'caption' => $meta['caption'] ?? null,
             'exif' => $exif, 'backup' => is_file($backup), 'backupSize' => is_file($backup) ? filesize($backup) : null,
             'verweise' => $verweise, 'quelle' => $this->q,
@@ -810,6 +810,10 @@ class ApiController extends AbstractApiController
             }
         }
         $r['path'] = $this->rel(dirname($abs) . '/' . $r['datei']);
+        // Zeitpunkt des Hinzufuegens festhalten (Sortierung «Zuletzt hinzugefuegt»); bleibt beim Umbenennen/Umwandeln erhalten
+        $endgueltig = dirname($abs) . '/' . $r['datei'];
+        $j->sichern("$endgueltig.meta.yaml");
+        $this->schreibeSidecar($endgueltig, ['hinzugefuegt' => time()] + $this->sidecar($endgueltig));
 
         return $r;
     }
