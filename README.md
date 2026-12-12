@@ -13,6 +13,9 @@ lassen sich zentral sichten, umwandeln, umbenennen und aufräumen – mit
 - **Alle Dateitypen** werden gelistet und lassen sich herunterladen
   (PDF, SVG, Office, ZIP …). SVG mit Vorschau, PDF und SVG auch im Browser
   öffnen. Vollbild mit Zoom, EXIF und Optimieren gibt es für Rasterbilder.
+- **Hochladen** (Mediathek): Dateien auf die Dateiansicht ziehen oder «Hochladen»
+  antippen; sie landen im geöffneten Ordner, werden wie unter «Konvertierung»
+  umgewandelt und stehen im Verlauf (rückgängig machbar). Siehe «Hochladen».
 - **Auswahl** wie im Dateimanager: Klick, Strg/⌘-Klick, Umschalt-Klick,
   Pfeiltasten, Strg/⌘+A; Massenbearbeitung von Texten und EXIF.
 - **Geschützt:** alle Zugriffe über die Admin-API mit Anmeldung
@@ -38,6 +41,16 @@ eigenes Plugin `medienseite`).
   per Antippen. Die Liste zeigt nur Name, Aufnahme und Grösse.
 - **Vollbild per Touch:** Zwei-Finger-Zoom, Wischen zum nächsten/vorherigen Bild,
   Doppeltippen zum Zoomen bzw. Einpassen.
+
+## Hochladen
+
+Recht `api.media.write`, nur in die Mediathek. Erlaubt: JPG, PNG, WebP, GIF,
+AVIF, TIFF, SVG (ohne Skripte), PDF, EPS/AI, ZIP, DOCX/DOTX, PPTX/POTX, XLSX.
+Dateinamen werden bereinigt (Umlaute ersetzt, Sonderzeichen und Punkte im Namen
+zu `-`), gleiche Namen bekommen `-2`, `-3` …, nichts wird überschrieben. Die
+Grenzen von PHP (`upload_max_filesize`, `post_max_size`, `max_file_uploads`)
+gelten; grosse Auswahlen werden in Päckchen gesendet, zu grosse Dateien melden
+einen Fehler. Jeder Upload ist ein Vorgang im Verlauf.
 
 ## Konvertierung
 
@@ -209,7 +222,7 @@ ZipArchive (ZIP-Downloads). Für die Downloadseite zusätzlich `login` und `emai
 `POST optimieren {pfade, max, qualitaet}`, `POST konvertieren {pfade}`,
 `POST wiederherstellen {pfade}`, `verweise?pfad=`,
 `POST umbenennen {pfad, name}`, `POST kopieren {pfade, ziel}`,
-`POST papierkorb {pfade}`, `verlauf`, `POST rueckgaengig {id, erzwingen}`.
+`POST papierkorb {pfade}`, `POST hochladen` (multipart: `dateien[]`, `ordner`), `verlauf`, `POST rueckgaengig {id, erzwingen}`.
 Alle Dateiaufrufe nehmen `quelle=medien|seiten` (Standard `medien`).
 
 ## Lizenz

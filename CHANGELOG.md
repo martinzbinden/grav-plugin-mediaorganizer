@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.5.0 – 2026-12-12
+
+- **Hochladen im Medienarchiv:** Dateien auf die Dateiansicht ziehen und ablegen
+  (die Ablagezone wird hervorgehoben) oder über den Knopf «Hochladen» auswählen
+  (mehrere möglich, auch auf dem Handy). Sie landen im gerade geöffneten Ordner
+  der Mediathek; Fortschritt, «N Dateien hochgeladen» und verständliche Fehler je
+  Datei, danach wird die Ansicht neu geladen. Seitenmedien: noch nicht.
+- Neue Route `POST /api/v1/mediaorganizer/hochladen` (multipart: `dateien[]`,
+  `ordner`) mit Recht `api.media.write`. Jeder Upload ist ein Vorgang im Verlauf
+  und lässt sich rückgängig machen (auch die automatische Umwandlung gehört dazu).
+- Sicher: erlaubt sind Bilder (JPG, PNG, WebP, GIF, AVIF, TIFF), SVG, PDF, EPS/AI,
+  ZIP und Office-Dateien; Inhalt wird geprüft (Bildkopf, PDF, kein PHP, SVG ohne
+  Skripte), Dateinamen werden bereinigt (keine Umlaute/Sonderzeichen, keine
+  Punkte im Namen), bei gleichem Namen wird `-2`, `-3` … angehängt – nichts wird
+  überschrieben. Grenzen von PHP (`upload_max_filesize`, `post_max_size`,
+  `max_file_uploads`) werden vorab geprüft und verständlich gemeldet.
+- Nach dem Hochladen werden Bilder wie bisher umgewandelt (`konvertierung.aktiv`),
+  ausser in Bereichen der Downloadseite.
+
 ## 1.4.0 – 2026-11-07
 
 - **Downloadseite** aus dem bisherigen Plugin `medienseite` übernommen

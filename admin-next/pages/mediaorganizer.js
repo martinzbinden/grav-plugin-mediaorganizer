@@ -291,6 +291,13 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
 .vtab td { white-space: normal; vertical-align: top; }
 .vtab .status-rueckgaengig { color: var(--leise); text-decoration: line-through; }
 .vtab .dateiliste { font-size: .72rem; color: var(--leise); }
+.main.ablegen::after { content: attr(data-ablegen); position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; text-align: center; padding: 1rem; font-weight: 700; font-size: 1.05rem; color: var(--akzent); background: color-mix(in srgb, var(--akzent) 12%, var(--background, #fff)); border: 3px dashed var(--akzent); border-radius: .6rem; opacity: .94; pointer-events: none; }
+.hochlade { padding: .55rem .9rem; border-bottom: 1px solid var(--rand); background: color-mix(in srgb, var(--akzent) 6%, transparent); }
+.hochlade .zeile { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+.hochlade progress { flex: 1; min-width: 8rem; height: .6rem; accent-color: var(--akzent); }
+.hochlade ul { margin: .35rem 0 0; padding-left: 1.1rem; font-size: .76rem; color: #b91c1c; }
+.hochlade .gut { color: var(--akzent); font-weight: 600; }
+.btn.hoch { white-space: nowrap; }
 /* Breit: Ordner/Details nach Wahl ausgeblendet */
 @container mo (min-width: 901px) {
   .body.ohnebaum { --bw: 0px; } .body.ohnebaum .baum { display: none; }
@@ -344,11 +351,11 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
       <option value="pixel:desc">Pixel, meiste zuerst</option><option value="mtime:desc">Geändert, neueste zuerst</option><option value="typ:asc">Typ</option>
     </select>
     <input type="range" class="groesse" min="110" max="320" step="10" title="Vorschaugrösse">
-    <span class="rechts"><span class="anzahl leise"></span><button class="umschalt auswahl nurschmal" title="Antippen markiert mehrere Dateien">Auswählen</button><button class="btn alle">Alle auswählen</button><button class="umschalt detailknopf" title="Details ein-/ausblenden (D)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg><span>Details</span><span class="kbd">D</span></button></span>
+    <span class="rechts"><span class="anzahl leise"></span><button class="umschalt auswahl nurschmal" title="Antippen markiert mehrere Dateien">Auswählen</button><button class="btn voll hoch nurdateien" title="Dateien in den geöffneten Ordner hochladen (oder auf die Dateiansicht ziehen)">⬆ Hochladen</button><input type="file" class="dateiwahl" multiple hidden><button class="btn alle">Alle auswählen</button><button class="umschalt detailknopf" title="Details ein-/ausblenden (D)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg><span>Details</span><span class="kbd">D</span></button></span>
   </div>
   <div class="body">
     <aside class="baum"><div class="baumkopf"><span class="titel leise">Ordner</span><button class="icon baumknopf" title="Ordnerbaum ausblenden (B)">✕</button></div><div class="baumliste"></div></aside>
-    <section class="main" tabindex="0"><div class="pfad"></div><div class="inhalt"><p class="leer">Wird geladen…</p></div></section>
+    <section class="main" tabindex="0"><div class="pfad"></div><div class="hochlade" hidden></div><div class="inhalt"><p class="leer">Wird geladen…</p></div></section>
     <div class="schleier"></div>
     <aside class="detail"><div class="detailkopf"><strong class="leise">Details</strong><button class="icon detailzu" title="Schliessen">✕</button></div><div class="detailinhalt"></div></aside>
   </div>
@@ -369,6 +376,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
         this.style.setProperty('--gr', `${this.#prefs.size}px`);
         gr.addEventListener('input', () => { this.#prefs.size = +gr.value; this.style.setProperty('--gr', `${gr.value}px`); this._prefsSpeichern(); });
         this.$('.alle').addEventListener('click', () => this._alleWaehlen());
+        this._hochladenVerdrahten();
         this.$('.baumknopf').addEventListener('click', () => this._umschalten('baum'));
         this.$('.ordnerknopf').addEventListener('click', () => this._umschalten('baum'));
         this.$('.detailknopf').addEventListener('click', () => this._umschalten('details'));
@@ -1036,6 +1044,129 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             await this._baumLaden();
             await this._neuLaden([i.path]);
         } catch (e) { this._toast(e.message, true); }
+    }
+
+    /* ---------- Hochladen ---------- */
+
+    _hochladenVerdrahten() {
+        const main = this.$('.main'), wahl = this.$('.dateiwahl');
+        const knopf = this.$('.hoch');
+        knopf.addEventListener('click', () => wahl.click());
+        wahl.addEventListener('change', () => { const l = [...wahl.files]; wahl.value = ''; this._hochladen(l); });
+        // Ziehen und Ablegen: nur echte Dateien (nicht das Ziehen von Kacheln o. ä.)
+        const mitDateien = ev => [...(ev.dataTransfer?.types || [])].includes('Files');
+        let tiefe = 0;
+        const aus = () => { tiefe = 0; main.classList.remove('ablegen'); };
+        main.addEventListener('dragenter', ev => {
+            if (!mitDateien(ev)) return;
+            ev.preventDefault();
+            tiefe++;
+            main.dataset.ablegen = this._hochladenErlaubt() ? `Dateien hier ablegen – sie landen in «${this._ordner || this._wurzelName || 'Medien'}»` : 'Hochladen geht nur in der Mediathek';
+            main.classList.add('ablegen');
+        });
+        main.addEventListener('dragover', ev => { if (mitDateien(ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = this._hochladenErlaubt() ? 'copy' : 'none'; } });
+        main.addEventListener('dragleave', ev => { if (mitDateien(ev) && --tiefe <= 0) aus(); });
+        main.addEventListener('drop', ev => {
+            if (!mitDateien(ev)) return;
+            ev.preventDefault();
+            aus();
+            this._hochladen([...ev.dataTransfer.files]);
+        });
+        // Dateien nicht versehentlich im Browser öffnen, wenn sie neben die Ansicht fallen
+        for (const t of ['dragover', 'drop']) this.shadowRoot.addEventListener(t, ev => { if (mitDateien(ev) && !ev.target.closest?.('.main')) ev.preventDefault(); });
+    }
+
+    _hochladenErlaubt() { return this._quelle === 'medien' && this.#tree && this.#tree.hochladen; }
+
+    /** Dateien in Päckchen (Anzahl und Grösse nach Serverlimit) in den geöffneten Ordner hochladen */
+    async _hochladen(dateien) {
+        const box = this.$('.hochlade');
+        if (!dateien.length) return;
+        if (!this._hochladenErlaubt()) { this._toast('Hochladen geht nur in der Mediathek.', true); return; }
+        if (this._ladeLaeuft) { this._toast('Es läuft schon ein Hochladen – bitte kurz warten.', true); return; }
+        const lim = this.#tree.hochladen;
+        const ordner = this._ordner;
+        const fehler = [], gut = [];
+        const ok = [];
+        for (const f of dateien) {
+            const ext = (f.name.split('.').pop() || '').toLowerCase();
+            if (!f.name.includes('.') || !lim.erlaubt.includes(ext)) fehler.push(`${f.name}: Dateityp ${f.name.includes('.') ? `.${ext}` : '(ohne Endung)'} ist nicht erlaubt`);
+            else if (f.size > lim.max_datei) fehler.push(`${f.name}: zu gross (${this._mb(f.size)}, erlaubt sind ${this._mb(lim.max_datei)})`);
+            else if (f.size === 0) fehler.push(`${f.name}: Datei ist leer`);
+            else ok.push(f);
+        }
+        // Päckchen: höchstens max_anzahl Dateien und rund 90 % der Gesamtgrenze
+        const pakete = [];
+        let akt = [], gr = 0;
+        for (const f of ok) {
+            if (akt.length && (akt.length >= Math.min(lim.max_anzahl, 20) || gr + f.size > lim.max_gesamt * 0.9)) { pakete.push(akt); akt = []; gr = 0; }
+            akt.push(f); gr += f.size;
+        }
+        if (akt.length) pakete.push(akt);
+        const gesamt = ok.reduce((a, f) => a + f.size, 0);
+        this._ladeLaeuft = true;
+        this.$('.hoch').disabled = true;
+        let fertig = 0, vorgang = null;
+        const zeigen = (anteil, text) => {
+            box.hidden = false;
+            box.innerHTML = `<div class="zeile"><strong>${this.esc(text)}</strong><progress max="1" value="${anteil}"></progress></div>`;
+        };
+        try {
+            for (const paket of pakete) {
+                const bytes = paket.reduce((a, f) => a + f.size, 0);
+                zeigen(gesamt ? fertig / gesamt : 0, `Lädt hoch… ${gut.length + 1}${paket.length > 1 ? `–${gut.length + paket.length}` : ''} von ${ok.length}`);
+                try {
+                    const r = await this._hochladenSenden(paket, ordner, p => zeigen(gesamt ? (fertig + p * bytes) / gesamt : 0, `Lädt hoch… ${Math.min(gut.length + 1, ok.length)} von ${ok.length} (${Math.round(p * 100)} %)`));
+                    for (const e of r.hochgeladen) { gut.push(e); if (e.meldung) fehler.push(`${e.name}: ${e.meldung}`); }
+                    for (const e of r.fehler) fehler.push(`${e.name}: ${e.meldung}`);
+                    vorgang = vorgang || r.vorgang;
+                } catch (e) {
+                    for (const f of paket) fehler.push(`${f.name}: ${e.message}`);
+                }
+                fertig += bytes;
+            }
+        } finally {
+            this._ladeLaeuft = false;
+            this.$('.hoch').disabled = false;
+        }
+        const umg = gut.filter(e => e.status === 'umgewandelt').length;
+        const text = gut.length ? `${gut.length === 1 ? '1 Datei' : `${gut.length} Dateien`} hochgeladen${umg ? ` (${umg} in ${this._konv.ziel.toUpperCase()} umgewandelt)` : ''}` : 'Nichts hochgeladen';
+        box.hidden = !fehler.length;
+        box.innerHTML = fehler.length ? `<div class="zeile"><strong class="${gut.length ? 'gut' : ''}">${this.esc(text)}</strong><button class="btn zu">OK</button></div><ul>${fehler.map(m => `<li>${this.esc(m)}</li>`).join('')}</ul>` : '';
+        box.querySelector('.zu')?.addEventListener('click', () => { box.hidden = true; });
+        if (gut.length) this._toastRueck(`${text}${fehler.length ? ` – ${fehler.length} nicht` : ''}.`, vorgang, false);
+        else if (fehler.length) this._toast('Nichts hochgeladen – Einzelheiten unten.', true);
+        if (gut.length && this._ordner === ordner && this._quelle === 'medien') {
+            await this._baumLaden();
+            await this._neuLaden([]);
+        }
+    }
+
+    _mb(b) { return b >= 1048576 ? `${(b / 1048576).toFixed(1).replace('.0', '')} MB` : `${Math.max(1, Math.round(b / 1024))} KB`; }
+
+    /** Ein Päckchen senden (multipart); Fortschritt über XMLHttpRequest */
+    _hochladenSenden(dateien, ordner, fortschritt) {
+        const base = window.__GRAV_API_SERVER_URL || '';
+        const prefix = window.__GRAV_API_PREFIX || '/api/v1';
+        const fd = new FormData();
+        for (const f of dateien) fd.append('dateien[]', f, f.name);
+        const q = new URLSearchParams({ quelle: 'medien', ordner }).toString();
+        return new Promise((resolve, reject) => {
+            const x = new XMLHttpRequest();
+            x.open('POST', `${base}${prefix}/mediaorganizer/hochladen?${q}`);
+            x.setRequestHeader('Accept', 'application/json');
+            if (window.__GRAV_API_TOKEN) x.setRequestHeader('X-API-Token', window.__GRAV_API_TOKEN);
+            x.upload.onprogress = ev => { if (ev.lengthComputable) fortschritt(ev.loaded / ev.total); };
+            x.onerror = () => reject(new Error('Keine Verbindung zum Server.'));
+            x.onabort = () => reject(new Error('Abgebrochen.'));
+            x.onload = () => {
+                let j = {};
+                try { j = JSON.parse(x.responseText); } catch { /* leer */ }
+                if (x.status >= 200 && x.status < 300) resolve(j.data !== undefined ? j.data : j);
+                else reject(new Error(x.status === 413 ? 'Die Dateien sind zu gross für den Server.' : (j.detail || j.title || `Fehler ${x.status}`)));
+            };
+            x.send(fd);
+        });
     }
 
     async _papierkorb(g, knopf) {

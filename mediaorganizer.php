@@ -219,6 +219,25 @@ class MediaorganizerPlugin extends Plugin
             'quellen' => $k->quellen()];
     }
 
+    /** Endungen, die der Upload im Admin annimmt (wie die Downloadseite, dazu GIF/AVIF); kein PHP, nichts Ausfuehrbares. */
+    public const UPLOAD_ERLAUBT = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'tif', 'tiff', 'svg', 'pdf', 'eps', 'ai', 'zip',
+        'docx', 'dotx', 'pptx', 'potx', 'xlsx'];
+
+    /** Fuer die Admin-Seite: Grenzen des Servers und erlaubte Endungen beim Hochladen */
+    public function hochladenInfo(): array
+    {
+        $bytes = static function (string $v): int {
+            $n = (int) $v;
+
+            return match (strtolower(substr(trim($v), -1))) { 'g' => $n << 30, 'm' => $n << 20, 'k' => $n << 10, default => $n };
+        };
+        $datei = $bytes((string) ini_get('upload_max_filesize'));
+        $gesamt = $bytes((string) ini_get('post_max_size'));
+
+        return ['max_datei' => $datei, 'max_gesamt' => $gesamt ?: $datei, 'max_anzahl' => max(1, (int) ini_get('max_file_uploads') ?: 20),
+            'erlaubt' => self::UPLOAD_ERLAUBT];
+    }
+
     /** Unterordner der Mediathek, der nach diesem Request umgewandelt wird. */
     private ?string $konvertierenNach = null;
 
@@ -471,6 +490,7 @@ class MediaorganizerPlugin extends Plugin
         $routes->post('/mediaorganizer/umbenennen', [$c, 'umbenennen']);
         $routes->post('/mediaorganizer/papierkorb', [$c, 'papierkorb']);
         $routes->post('/mediaorganizer/kopieren', [$c, 'kopieren']);
+        $routes->post('/mediaorganizer/hochladen', [$c, 'hochladen']);
         $routes->get('/mediaorganizer/verlauf', [$c, 'verlauf']);
         $routes->post('/mediaorganizer/rueckgaengig', [$c, 'rueckgaengig']);
         $routes->post('/mediaorganizer/wiederherstellen', [$c, 'wiederherstellen']);

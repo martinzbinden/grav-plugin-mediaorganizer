@@ -164,6 +164,7 @@ class ApiController extends AbstractApiController
         $baum = $walk($root, '');
         $baum['quelle'] = $this->q;
         $baum['konvertierung'] = $this->plugin()->konvertierungInfo();
+        $baum['hochladen'] = $this->plugin()->hochladenInfo();
 
         return ApiResponse::create($baum);
     }
@@ -674,6 +675,169 @@ class ApiController extends AbstractApiController
         $id = $j->abschliessen();
 
         return ApiResponse::create(['kopiert' => $ok, 'fehler' => $fehler, 'vorgang' => $id, 'ziel' => $zielRel]);
+    }
+
+    /**
+     * POST …/hochladen (multipart: dateien[], ordner, quelle) — Dateien in einen Mediathek-Ordner hochladen.
+     * Ein Vorgang im Verlauf (Rueckgaengig entfernt die Dateien wieder); Bilder werden wie sonst
+     * umgewandelt (konvertierung.aktiv), ausser in Bereichen der Downloadseite.
+     */
+    public function hochladen(ServerRequestInterface $request): ResponseInterface
+    {
+        $this->start($request, true);
+        if ($this->q !== 'medien') {
+            throw new ValidationException('Hochladen geht nur in die Mediathek.');
+        }
+        $q = $request->getQueryParams();
+        $body = $this->getRequestBody($request);
+        $ordner = trim(str_replace('\\', '/', (string) ($q['ordner'] ?? $body['ordner'] ?? '')), '/');
+        $zielDir = $this->plugin()->pfad($ordner, 'medien');
+        $segmente = $ordner === '' ? [] : explode('/', $ordner);
+        if (!$zielDir || !is_dir($zielDir) || array_filter($segmente, fn ($s) => $s[0] === '.' || $this->plugin()->ausgeblendet($s))) {
+            throw new ValidationException('Dieser Ordner ist nicht zum Hochladen geeignet.');
+        }
+        if (!is_writable($zielDir)) {
+            throw new ValidationException('In diesen Ordner darf der Server nicht schreiben.');
+        }
+        $dateien = $this->hochgeladene($request->getUploadedFiles());
+        if (!$dateien) {
+            $max = $this->plugin()->hochladenInfo()['max_gesamt'];
+            $len = (int) ($request->getServerParams()['CONTENT_LENGTH'] ?? 0);
+            throw new ValidationException($len > $max && $max > 0
+                ? 'Die Dateien sind zusammen zu gross (Grenze des Servers: ' . $this->mb($max) . ').'
+                : 'Keine Dateien empfangen.');
+        }
+        $k = $this->plugin()->konverter();
+        $umwandeln = $this->plugin()->konvertierungAktiv() && \Grav\Plugin\Mediaorganizer\Konverter::verfuegbar($k->ziel())
+            && ($this->plugin()->cfg('medienseite.konvertieren', false) || $this->plugin()->bereichZugang($ordner) === null);
+
+        $j = $this->vorgang('hochladen', 'Hochladen: ' . (count($dateien) === 1 ? ($dateien[0]->getClientFilename() ?: 'Datei') : count($dateien) . ' Dateien') . ($ordner !== '' ? " ($ordner)" : ''));
+        $ok = [];
+        $fehler = [];
+        foreach ($dateien as $f) {
+            $orig = (string) $f->getClientFilename();
+            try {
+                $ok[] = $this->hochgeladeneSpeichern($f, $zielDir, $j, $umwandeln ? $k : null);
+            } catch (\Throwable $e) {
+                $fehler[] = ['name' => $orig, 'meldung' => $e->getMessage()];
+            }
+        }
+        $id = $j->abschliessen();
+        $this->cacheUngueltig();
+
+        return ApiResponse::create(['hochgeladen' => $ok, 'fehler' => $fehler, 'vorgang' => $id, 'ordner' => $ordner]);
+    }
+
+    /** @return \Psr\Http\Message\UploadedFileInterface[] alle Dateien aus der verschachtelten Liste (leere Felder inbegriffen) */
+    private function hochgeladene(array $liste): array
+    {
+        $r = [];
+        foreach ($liste as $f) {
+            if ($f instanceof \Psr\Http\Message\UploadedFileInterface) {
+                if ($f->getError() !== UPLOAD_ERR_NO_FILE) {
+                    $r[] = $f;
+                }
+            } elseif (is_array($f)) {
+                $r = array_merge($r, $this->hochgeladene($f));
+            }
+        }
+
+        return $r;
+    }
+
+    private function mb(int $bytes): string
+    {
+        return $bytes >= 1048576 ? round($bytes / 1048576, 1) . ' MB' : round($bytes / 1024) . ' KB';
+    }
+
+    /** Eine hochgeladene Datei pruefen, unter bereinigtem und freiem Namen speichern, ggf. umwandeln. */
+    private function hochgeladeneSpeichern(\Psr\Http\Message\UploadedFileInterface $f, string $dir, Journal $j, ?Konverter $k): array
+    {
+        $orig = (string) $f->getClientFilename();
+        $fehler = match ($f->getError()) {
+            UPLOAD_ERR_OK => null,
+            UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE => 'Datei ist zu gross (Grenze des Servers: ' . $this->mb($this->plugin()->hochladenInfo()['max_datei']) . ').',
+            UPLOAD_ERR_PARTIAL => 'Die Übertragung wurde unterbrochen.',
+            UPLOAD_ERR_NO_TMP_DIR, UPLOAD_ERR_CANT_WRITE => 'Der Server konnte die Datei nicht zwischenspeichern.',
+            default => 'Hochladen fehlgeschlagen.',
+        };
+        if ($fehler) {
+            throw new ValidationException($fehler);
+        }
+        $ext = strtolower(pathinfo($orig, PATHINFO_EXTENSION));
+        if (!in_array($ext, MediaorganizerPlugin::UPLOAD_ERLAUBT, true)) {
+            throw new ValidationException($ext === '' ? 'Dateityp nicht erkannt (Endung fehlt).' : 'Dateityp .' . $ext . ' ist nicht erlaubt.');
+        }
+        $name = $this->dateiname(pathinfo($orig, PATHINFO_FILENAME));
+        $stream = $f->getStream();
+        $kopf = (string) $stream->read(2048);
+        $stream->rewind();
+        if (preg_match(self::BILD, ".$ext") && !$this->bildKopf($ext, $kopf)) {
+            throw new ValidationException('Die Datei ist kein gültiges Bild (' . strtoupper($ext) . ').');
+        }
+        if ($ext === 'pdf' && !str_contains($kopf, '%PDF-')) {
+            throw new ValidationException('Die Datei ist kein gültiges PDF.');
+        }
+        if ($ext === 'svg') {
+            $svg = (string) $stream->getContents();
+            $stream->rewind();
+            if (preg_match('/<\s*(script|foreignObject|iframe|embed|object)\b|\son[a-z]+\s*=|javascript:/i', $svg)) {
+                throw new ValidationException('Das SVG enthält aktive Inhalte (Skript) und wird nicht angenommen.');
+            }
+        }
+        if (preg_match('/<\?(php|=)/i', $kopf)) {
+            throw new ValidationException('Die Datei enthält ausführbaren Code und wird nicht angenommen.');
+        }
+        // Freier Name: -2, -3 …; bei Umwandlung darf auch der Name im Zielformat nicht vergeben sein
+        $zielExt = ($k && $k->betrifft("x.$ext")) ? $k->ziel() : null;
+        $final = "$name.$ext";
+        for ($i = 2; file_exists("$dir/$final") || ($zielExt && file_exists("$dir/" . pathinfo($final, PATHINFO_FILENAME) . ".$zielExt")); $i++) {
+            $final = "$name-$i.$ext";
+        }
+        $abs = "$dir/$final";
+        $j->sichern($abs);
+        $f->moveTo($abs);
+        @chmod($abs, 0644);
+        $r = ['name' => $orig, 'datei' => $final, 'status' => 'hochgeladen', 'meldung' => ''];
+        if ($k && $k->betrifft($final)) {
+            try {
+                $u = $this->plugin()->konvertiere($abs, 'medien', $j, $k);
+                if ($u['status'] === 'umgewandelt') {
+                    $r['datei'] = basename($u['datei']);
+                    $r['status'] = 'umgewandelt';
+                } elseif ($u['status'] === 'fehler') {
+                    $r['meldung'] = 'Hochgeladen, aber nicht umgewandelt: ' . $u['meldung'];
+                }
+            } catch (\Throwable $e) {
+                $r['meldung'] = 'Hochgeladen, aber nicht umgewandelt: ' . $e->getMessage();
+            }
+        }
+        $r['path'] = $this->rel(dirname($abs) . '/' . $r['datei']);
+
+        return $r;
+    }
+
+    /** Stimmt der Anfang der Datei mit dem Bildformat der Endung ueberein? */
+    private function bildKopf(string $ext, string $kopf): bool
+    {
+        return match ($ext) {
+            'jpg', 'jpeg' => str_starts_with($kopf, "\xFF\xD8\xFF"),
+            'png' => str_starts_with($kopf, "\x89PNG"),
+            'gif' => str_starts_with($kopf, 'GIF8'),
+            'webp' => str_starts_with($kopf, 'RIFF') && substr($kopf, 8, 4) === 'WEBP',
+            'avif' => substr($kopf, 4, 4) === 'ftyp',
+            default => true,
+        };
+    }
+
+    /** Dateiname ohne Pfad, Umlaute und Sonderzeichen; Punkte im Namen werden zu Bindestrichen (kein «x.php.jpg»). */
+    private function dateiname(string $s): string
+    {
+        $s = strtr($s, ['ä' => 'ae', 'ö' => 'oe', 'ü' => 'ue', 'Ä' => 'Ae', 'Ö' => 'Oe', 'Ü' => 'Ue', 'ß' => 'ss', 'é' => 'e', 'è' => 'e', 'ê' => 'e', 'à' => 'a', 'â' => 'a', 'ç' => 'c', 'ô' => 'o', 'î' => 'i', 'û' => 'u']);
+        $s = preg_replace('/[^A-Za-z0-9_-]+/', '-', $s);
+        $s = trim(preg_replace('/-+/', '-', $s), '-_');
+
+        return substr($s !== '' ? $s : 'datei', 0, 80);
     }
 
     /* ---------------- Verlauf ---------------- */
