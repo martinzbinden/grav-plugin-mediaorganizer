@@ -346,12 +346,13 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
     <h1 class="seitentitel">Medienarchiv</h1>
     <span class="seg tabs"><button data-quelle="medien" title="Mediathek (user/media)">Mediathek</button><button data-quelle="seiten" title="Dateien in den Seitenordnern (user/pages)">Seitenmedien</button><button data-quelle="verlauf" title="Alle Änderungen mit Sicherung, rückgängig machen">Verlauf</button></span>
     <span class="seg nurdateien"><button data-view="galerie">Galerie</button><button data-view="liste">Liste</button></span>
+    <button class="umschalt neueste nurdateien" title="Zuletzt hinzugefügte oder geänderte Dateien aller Ordner zuerst zeigen (nochmal antippen: zurück)">🕒 Neueste</button>
     <label title="Dateien aus allen Unterordnern mit anzeigen"><input type="checkbox" class="rek"> inkl. Unterordner</label>
     <input type="search" class="suche" placeholder="Suchen (Name, Titel, Typ, Autor)">
     <select class="sort" title="Sortierung">
       <option value="aufnahme:desc">Aufnahme, neueste zuerst</option><option value="aufnahme:asc">Aufnahme, älteste zuerst</option>
       <option value="file:asc">Name A–Z</option><option value="size:desc">Grösse, grösste zuerst</option>
-      <option value="pixel:desc">Pixel, meiste zuerst</option><option value="mtime:desc">Geändert, neueste zuerst</option><option value="typ:asc">Typ</option>
+      <option value="pixel:desc">Pixel, meiste zuerst</option><option value="mtime:desc">Zuletzt hinzugefügt/geändert</option><option value="typ:asc">Typ</option>
     </select>
     <input type="range" class="groesse" min="110" max="320" step="10" title="Vorschaugrösse">
     <span class="rechts"><span class="anzahl leise"></span><button class="umschalt auswahl nurschmal" title="Antippen markiert mehrere Dateien">Auswählen</button><button class="btn voll hoch nurdateien" title="Dateien in den geöffneten Ordner hochladen (oder auf die Dateiansicht ziehen)">⬆ Hochladen</button><input type="file" class="dateiwahl" multiple hidden><button class="btn alle">Alle auswählen</button><button class="umschalt detailknopf" title="Details ein-/ausblenden (D)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg><span>Details</span><span class="kbd">D</span></button></span>
@@ -373,7 +374,23 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
         const sort = this.$('.sort');
         sort.value = `${this.#prefs.sort}:${this.#prefs.dir}`;
         if (!sort.value) sort.value = 'aufnahme:desc';
-        sort.addEventListener('change', () => { [this.#prefs.sort, this.#prefs.dir] = sort.value.split(':'); this._prefsSpeichern(); this._mitteZeichnen(); });
+        const neu = this.$('.neueste');
+        const sortSync = () => { sort.value = `${this.#prefs.sort}:${this.#prefs.dir}`; neu.classList.toggle('an', this.#prefs.sort === 'mtime' && this.#prefs.dir === 'desc'); };
+        sortSync();
+        sort.addEventListener('change', () => { [this.#prefs.sort, this.#prefs.dir] = sort.value.split(':'); this._prefsSpeichern(); sortSync(); this._mitteZeichnen(); });
+        // «Neueste»: zuletzt hinzugefügte/geänderte Dateien aller Ordner; nochmal antippen = zurück zur vorigen Sortierung
+        neu.addEventListener('click', () => {
+            if (neu.classList.contains('an')) {
+                [this.#prefs.sort, this.#prefs.dir] = (this._sortVorher || 'aufnahme:desc').split(':');
+                sortSync(); this._prefsSpeichern(); this._mitteZeichnen();
+                return;
+            }
+            this._sortVorher = `${this.#prefs.sort}:${this.#prefs.dir}`;
+            this.#prefs.sort = 'mtime'; this.#prefs.dir = 'desc'; this.#prefs.rekursiv = true;
+            this.$('.rek').checked = true;
+            sortSync(); this._prefsSpeichern();
+            this._ordnerLaden('', true);
+        });
         const gr = this.$('.groesse');
         gr.value = this.#prefs.size;
         this.style.setProperty('--gr', `${this.#prefs.size}px`);
@@ -591,7 +608,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
                 <div class="kachel${this.#sel.has(i.path) ? ' sel' : ''}" data-i="${n}" title="${this.esc(i.path)}">
                   ${this._vorschauHtml(i, 360, 1)}
                   <span class="haken">✓</span>${i.backup ? '<span class="bk">optimiert</span>' : ''}${i.verweise === 0 ? '<span class="vw" title="Kein direkter Verweis in Seiten oder Konfiguration gefunden">kein Verweis</span>' : ''}
-                  <div class="cap">${this.esc(i.title || i.file)}<small>${this.esc(this.#prefs.rekursiv && i.ordner !== this._ordner ? this.relOrdner(i.ordner) : (this.exifDatum(i.exif?.datetime) || this.unixDatum(i.mtime)))}</small></div>
+                  <div class="cap">${this.esc(i.title || i.file)}<small>${this.esc(this.#prefs.sort === 'mtime' ? `${this.#prefs.rekursiv && i.ordner !== this._ordner ? `${this.relOrdner(i.ordner)} · ` : ''}${this.unixDatum(i.mtime)}` : this.#prefs.rekursiv && i.ordner !== this._ordner ? this.relOrdner(i.ordner) : (this.exifDatum(i.exif?.datetime) || this.unixDatum(i.mtime)))}</small></div>
                 </div>`).join('')}</div>`;
         } else {
             const pf = k => this.#prefs.sort === k ? `<span class="pf">${this.#prefs.dir === 'asc' ? '▲' : '▼'}</span>` : '';

@@ -781,12 +781,9 @@ class ApiController extends AbstractApiController
         if ($ext === 'svg') {
             $svg = (string) $stream->getContents();
             $stream->rewind();
-            if (preg_match('/<\s*(script|foreignObject|iframe|embed|object)\b|\son[a-z]+\s*=|javascript:/i', $svg)) {
+            if (preg_match('/<\s*(script|foreignObject|iframe|embed|object)\b|\son[a-z]+\s*=|javascript:|<\?(php|=)/i', $svg)) {
                 throw new ValidationException('Das SVG enthält aktive Inhalte (Skript) und wird nicht angenommen.');
             }
-        }
-        if (preg_match('/<\?(php|=)/i', $kopf)) {
-            throw new ValidationException('Die Datei enthält ausführbaren Code und wird nicht angenommen.');
         }
         // Freier Name: -2, -3 …; bei Umwandlung darf auch der Name im Zielformat nicht vergeben sein
         $zielExt = ($k && $k->betrifft("x.$ext")) ? $k->ziel() : null;
