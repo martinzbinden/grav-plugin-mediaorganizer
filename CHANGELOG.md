@@ -7,6 +7,10 @@
   (mehrere möglich, auch auf dem Handy). Sie landen im gerade geöffneten Ordner
   der Mediathek; Fortschritt, «N Dateien hochgeladen» und verständliche Fehler je
   Datei, danach wird die Ansicht neu geladen. Seitenmedien: noch nicht.
+- **Metadaten gleich ergänzen (freiwillig):** Nach dem Upload fragt die Meldung
+  «Titel und Beschreibung jetzt ergänzen?». «Ergänzen» wählt die hochgeladenen
+  Dateien aus (unter ihrem neuen Namen, auch nach der WebP-Umwandlung) und öffnet
+  die vorhandene Bearbeitung (Titel, Alt-Text, Beschriftung); «Nicht jetzt» lässt alles so.
 - Neue Route `POST /api/v1/mediaorganizer/hochladen` (multipart: `dateien[]`,
   `ordner`) mit Recht `api.media.write`. Jeder Upload ist ein Vorgang im Verlauf
   und lässt sich rückgängig machen (auch die automatische Umwandlung gehört dazu).

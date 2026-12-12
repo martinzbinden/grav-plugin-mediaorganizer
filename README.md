@@ -50,7 +50,9 @@ Dateinamen werden bereinigt (Umlaute ersetzt, Sonderzeichen und Punkte im Namen
 zu `-`), gleiche Namen bekommen `-2`, `-3` …, nichts wird überschrieben. Die
 Grenzen von PHP (`upload_max_filesize`, `post_max_size`, `max_file_uploads`)
 gelten; grosse Auswahlen werden in Päckchen gesendet, zu grosse Dateien melden
-einen Fehler. Jeder Upload ist ein Vorgang im Verlauf.
+einen Fehler. Jeder Upload ist ein Vorgang im Verlauf. Nach dem Upload lassen
+sich Titel, Alt-Text und Beschriftung gleich ergänzen (Knopf «Ergänzen» in der
+Meldung, freiwillig); es öffnet die normale Bearbeitung der hochgeladenen Dateien.
 
 ## Konvertierung
 

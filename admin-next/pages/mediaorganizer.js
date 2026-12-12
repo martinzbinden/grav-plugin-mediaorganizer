@@ -1131,15 +1131,30 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
         }
         const umg = gut.filter(e => e.status === 'umgewandelt').length;
         const text = gut.length ? `${gut.length === 1 ? '1 Datei' : `${gut.length} Dateien`} hochgeladen${umg ? ` (${umg} in ${this._konv.ziel.toUpperCase()} umgewandelt)` : ''}` : 'Nichts hochgeladen';
-        box.hidden = !fehler.length;
-        box.innerHTML = fehler.length ? `<div class="zeile"><strong class="${gut.length ? 'gut' : ''}">${this.esc(text)}</strong><button class="btn zu">OK</button></div><ul>${fehler.map(m => `<li>${this.esc(m)}</li>`).join('')}</ul>` : '';
+        const pfade = gut.map(e => e.path);
+        box.hidden = !fehler.length && !gut.length;
+        box.innerHTML = box.hidden ? '' : `<div class="zeile"><strong class="${gut.length ? 'gut' : ''}">${this.esc(text)}${gut.length ? '. Titel und Beschreibung jetzt ergänzen?' : ''}</strong>${gut.length ? '<button class="btn voll meta">Ergänzen</button>' : ''}<button class="btn zu">${gut.length ? 'Nicht jetzt' : 'OK'}</button></div>${fehler.length ? `<ul>${fehler.map(m => `<li>${this.esc(m)}</li>`).join('')}</ul>` : ''}`;
         box.querySelector('.zu')?.addEventListener('click', () => { box.hidden = true; });
+        box.querySelector('.meta')?.addEventListener('click', () => this._hochgeladenWaehlen(pfade));
         if (gut.length) this._toastRueck(`${text}${fehler.length ? ` – ${fehler.length} nicht` : ''}.`, vorgang, false);
         else if (fehler.length) this._toast('Nichts hochgeladen – Einzelheiten unten.', true);
         if (gut.length && this._ordner === ordner && this._quelle === 'medien') {
             await this._baumLaden();
             await this._neuLaden([]);
         }
+    }
+
+    /** Hochgeladene Dateien auswählen und die vorhandene Bearbeitung (Titel, Alt-Text, Beschriftung) im Detailbereich öffnen */
+    _hochgeladenWaehlen(pfade) {
+        const da = pfade.filter(p => this.#items.some(i => i.path === p));
+        if (!da.length) return;
+        this.#sel = new Set(da);
+        this.#anchor = this.#focus = this._sichtbar.findIndex(i => i.path === da[0]);
+        if (this._schmal) { this._detailOffen = true; this._baumOffen = false; } else if (!this.#prefs.details) { this.#prefs.details = true; this._prefsSpeichern(); }
+        this._layout();
+        this._mitteZeichnen();
+        this._detailZeichnen();
+        this.$('.hochlade').hidden = true;
     }
 
     _mb(b) { return b >= 1048576 ? `${(b / 1048576).toFixed(1).replace('.0', '')} MB` : `${Math.max(1, Math.round(b / 1024))} KB`; }
