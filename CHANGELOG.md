@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.0 – 2026-12-13
+
+- **Tags für Dateien der Mediathek** (Feld `tags` in der `.meta.yaml`), mit demselben
+  Wortschatz wie die Seiten-Taxonomie `tag`: Feld in der Einzelbearbeitung, «Tags
+  dazu» für mehrere Dateien (fügt hinzu, ersetzt nichts), vorhandene Tags zum
+  Antippen, die Suche findet Tags. Bekannte Schreibweisen werden übernommen.
+- **Für die Website:** Twig-Funktion `mo_bilder(tag)` liefert die Bilder zu einem
+  Tag (ohne gesperrte Bereiche der Downloadseite), z. B. für eine Galerie auf der
+  Tag-Seite eines Blogs.
+
 ## 1.6.0 – 2026-12-13
 
 - **Neuer Ordner** im Ordnerbaum der Mediathek (im geöffneten Ordner).

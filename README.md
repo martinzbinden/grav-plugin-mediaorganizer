@@ -54,6 +54,22 @@ einen Fehler. Jeder Upload ist ein Vorgang im Verlauf. Nach dem Upload lassen
 sich Titel, Alt-Text und Beschriftung gleich ergänzen (Knopf «Ergänzen» in der
 Meldung, freiwillig); es öffnet die normale Bearbeitung der hochgeladenen Dateien.
 
+## Tags
+
+In der Mediathek lassen sich Dateien taggen (`tags:` in `<datei>.meta.yaml`). Vorgeschlagen
+werden die Tags der Seiten (Taxonomie `tag`, z. B. vom Blog) und die schon bei Dateien
+verwendeten. Auf der Website liefert `mo_bilder('tag')` (mehrere mit Komma) die Bilder
+mit diesem Tag als Liste aus `medium`, `titel`, `alt`, `beschriftung`, neueste zuerst.
+**Getaggte Bilder werden damit öffentlich sichtbar**, sobald die Website sie so
+anzeigt; gesperrte Bereiche der Downloadseite sind ausgenommen. Nur verkleinerte
+Kopien verwenden (`medium.cropResize(…)`), sie enthalten keine EXIF-/Standortdaten.
+
+```twig
+{% for b in mo_bilder(uri.param('tag')) %}
+  <img src="{{ b.medium.cropZoom(500, 375).url() }}" alt="{{ b.alt|e }}">
+{% endfor %}
+```
+
 ## Konvertierung
 
 Optional (`konvertierung.aktiv`): Bilder, die im Admin in die Mediathek

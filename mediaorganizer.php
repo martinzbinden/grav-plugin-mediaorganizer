@@ -72,6 +72,8 @@ class MediaorganizerPlugin extends Plugin
             'onApiRegisterRoutes' => ['onApiRegisterRoutes', 0],
             'onApiSidebarItems' => ['onApiSidebarItems', 0],
             'onApiPluginPageInfo' => ['onApiPluginPageInfo', 0],
+            // Website: Bilder zu einem Tag (Twig-Funktion mo_bilder)
+            'onTwigInitialized' => ['onTwigInitialized', 0],
             // Downloadseite (medienseite.aktiv)
             'onPluginsInitialized' => ['onPluginsInitialized', 0],
         ];
@@ -498,6 +500,40 @@ class MediaorganizerPlugin extends Plugin
         $routes->get('/mediaorganizer/verlauf', [$c, 'verlauf']);
         $routes->post('/mediaorganizer/rueckgaengig', [$c, 'rueckgaengig']);
         $routes->post('/mediaorganizer/wiederherstellen', [$c, 'wiederherstellen']);
+    }
+
+    /** Twig: mo_bilder('tag') -> Bilder der Mediathek mit diesem Tag (siehe classes/Tags.php) */
+    public function onTwigInitialized(): void
+    {
+        $this->grav['twig']->twig()->addFunction(new \Twig\TwigFunction(
+            'mo_bilder',
+            fn ($tag, int $max = 60) => \Grav\Plugin\Mediaorganizer\Tags::bilder($this, (string) $tag, $max)
+        ));
+    }
+
+    /** Tags fuer die Vorschlaege: die der Seiten (Taxonomie tag) und die der Mediathek, alphabetisch */
+    public function tagVorschlaege(): array
+    {
+        $alle = [];
+        try {
+            $pages = $this->grav['pages'];
+            if (method_exists($pages, 'enablePages')) {
+                $pages->enablePages();
+            }
+            foreach (array_keys((array) ($this->grav['taxonomy']->taxonomy()['tag'] ?? [])) as $t) {
+                $alle[mb_strtolower((string) $t)] = (string) $t;
+            }
+        } catch (\Throwable $e) {
+            $this->grav['log']->warning('Media Organizer: Tags der Seiten nicht lesbar: ' . $e->getMessage());
+        }
+        foreach (\Grav\Plugin\Mediaorganizer\Tags::dateien($this) as $d) {
+            foreach ($d['tags'] as $t) {
+                $alle[mb_strtolower($t)] ??= $t;
+            }
+        }
+        ksort($alle, SORT_NATURAL);
+
+        return array_values($alle);
     }
 
     public function onApiSidebarItems(Event $event): void

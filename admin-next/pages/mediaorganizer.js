@@ -298,6 +298,11 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
 .hochlade ul { margin: .35rem 0 0; padding-left: 1.1rem; font-size: .76rem; color: #b91c1c; }
 .hochlade .gut { color: var(--akzent); font-weight: 600; }
 .btn.hoch { white-space: nowrap; }
+.tagwahl { margin: 0 0 .5rem; font-size: .76rem; }
+.tagwahl summary { margin: .1rem 0 .3rem; }
+.tagwahl div { display: flex; flex-wrap: wrap; gap: .25rem; max-height: 9rem; overflow: auto; }
+.tagchip { border: 1px solid var(--rand); background: transparent; border-radius: 1rem; padding: .1rem .55rem; cursor: pointer; font-size: .74rem; }
+.tagchip.an { background: var(--akzent); border-color: var(--akzent); color: var(--primary-foreground, #fff); }
 .btn.neuordner { font-size: .72rem; padding: .15rem .45rem; margin-left: auto; margin-right: .3rem; white-space: nowrap; }
 .schieben { display: flex; gap: .35rem; flex-wrap: wrap; width: 100%; }
 .schiebziel { flex: 1; min-width: 0; padding: .35rem .4rem; border-radius: .4rem; border: 1px solid var(--akzent); background: transparent; color: inherit; font-size: inherit; }
@@ -351,7 +356,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
     <span class="seg nurdateien"><button data-view="galerie">Galerie</button><button data-view="liste">Liste</button></span>
     <button class="umschalt neueste nurdateien" title="Zuletzt hinzugefügte Dateien aller Ordner zuerst zeigen (nochmal antippen: zurück)">🕒 Neueste</button>
     <label title="Dateien aus allen Unterordnern mit anzeigen"><input type="checkbox" class="rek"> inkl. Unterordner</label>
-    <input type="search" class="suche" placeholder="Suchen (Name, Titel, Typ, Autor)">
+    <input type="search" class="suche" placeholder="Suchen (Name, Titel, Tag, Typ)">
     <select class="sort" title="Sortierung">
       <option value="aufnahme:desc">Aufnahme, neueste zuerst</option><option value="aufnahme:asc">Aufnahme, älteste zuerst</option>
       <option value="file:asc">Name A–Z</option><option value="size:desc">Grösse, grösste zuerst</option>
@@ -581,7 +586,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
         const f = this.#filter;
         let l = this.#items;
         if (f) {
-            l = l.filter(i => [i.file, i.ordner, i.title, i.caption, i.alt, i.ext, i.exif?.artist, i.exif?.kamera, i.exif?.description]
+            l = l.filter(i => [i.file, i.ordner, i.title, i.caption, i.alt, i.ext, (i.tags || []).join(', '), i.exif?.artist, i.exif?.kamera, i.exif?.description]
                 .some(v => v && String(v).toLowerCase().includes(f)));
         }
         const k = this.#prefs.sort, d = this.#prefs.dir === 'asc' ? 1 : -1;
@@ -808,7 +813,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
               ${x.gps ? `<dt>Ort</dt><dd><a href="https://map.geo.admin.ch/?swisssearch=${x.gps[0]},${x.gps[1]}&zoom=10" target="_blank" rel="noopener">${x.gps[0]}, ${x.gps[1]}</a></dd>` : ''}
             </dl>
             <h3>Mediathek-Texte</h3>
-            ${META_FELDER.map(([k, t]) => `<div class="feld einzeln"><label for="f-${k}">${t}</label>${k === 'caption' ? `<textarea id="f-${k}" data-f="${k}">${this.esc(i[k] || '')}</textarea>` : `<input type="text" id="f-${k}" data-f="${k}" value="${this.esc(i[k] || '')}">`}</div>`).join('')}
+            ${META_FELDER.map(([k, t]) => `<div class="feld einzeln"><label for="f-${k}">${t}</label>${k === 'caption' ? `<textarea id="f-${k}" data-f="${k}">${this.esc(i[k] || '')}</textarea>` : `<input type="text" id="f-${k}" data-f="${k}" value="${this.esc(i[k] || '')}">`}</div>`).join('')}${this._tagFeld(i)}
             <h3>EXIF</h3>
             ${this._exifOk(i) ? EXIF_FELDER.map(([k, t]) => `<div class="feld einzeln"><label for="f-${k}">${t}</label><input type="text" id="f-${k}" data-f="${k}" value="${this.esc(x[k] || '')}" ${k === 'datetime' ? 'placeholder="JJJJ:MM:TT hh:mm:ss"' : ''}></div>`).join('') : `<p class="hinweis">EXIF lässt sich bei ${this.esc(i.ext)} nicht bearbeiten (nur WebP und JPEG)${this._konvOk(i) ? ' – nach dem Konvertieren schon' : ''}.</p>`}
             <div class="knoepfe"><button class="btn voll speichern" disabled>Speichern</button></div>
@@ -831,6 +836,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
         img.addEventListener('click', () => this._viewerAuf(this._liste.findIndex(v => v.path === i.path)));
         const knopf = d.querySelector('.speichern');
         const start = {};
+        this._tagChips(d);
         d.querySelectorAll('[data-f]').forEach(el => {
             start[el.dataset.f] = el.value;
             el.addEventListener('input', () => { knopf.disabled = [...d.querySelectorAll('[data-f]')].every(e => e.value === start[e.dataset.f]); });
@@ -868,7 +874,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             <h3>Eigenschaften</h3>
             <dl><dt>Typ</dt><dd>${this.esc(i.ext)}</dd><dt>Dateigrösse</dt><dd>${this.mb(i.size)}</dd><dt>Geändert</dt><dd>${this.unixDatum(i.mtime)}</dd></dl>
             <h3>Mediathek-Texte</h3>
-            ${META_FELDER.map(([k, t]) => `<div class="feld einzeln"><label for="f-${k}">${t}</label>${k === 'caption' ? `<textarea id="f-${k}" data-f="${k}">${this.esc(i[k] || '')}</textarea>` : `<input type="text" id="f-${k}" data-f="${k}" value="${this.esc(i[k] || '')}">`}</div>`).join('')}
+            ${META_FELDER.map(([k, t]) => `<div class="feld einzeln"><label for="f-${k}">${t}</label>${k === 'caption' ? `<textarea id="f-${k}" data-f="${k}">${this.esc(i[k] || '')}</textarea>` : `<input type="text" id="f-${k}" data-f="${k}" value="${this.esc(i[k] || '')}">`}</div>`).join('')}${this._tagFeld(i)}
             <div class="knoepfe"><button class="btn voll speichern" disabled>Speichern</button></div>
             <h3>Aktionen</h3>
             <div class="knoepfe"><button class="btn dl">Herunterladen</button>${i.typ === 'pdf' || i.typ === 'svg' ? '<button class="btn oeffnen">Im Browser öffnen</button>' : ''}${this._orgKnoepfe()}</div>
@@ -881,6 +887,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
         }
         const knopf = d.querySelector('.speichern');
         const start = {};
+        this._tagChips(d);
         d.querySelectorAll('[data-f]').forEach(el => {
             start[el.dataset.f] = el.value;
             el.addEventListener('input', () => { knopf.disabled = [...d.querySelectorAll('[data-f]')].every(e => e.value === start[e.dataset.f]); });
@@ -921,6 +928,8 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             <h3>Gemeinsam bearbeiten</h3>
             <p class="hinweis" style="margin-bottom:.5rem">Nur angehakte Felder werden geändert. Leeres Feld = Wert entfernen.</p>
             ${META_FELDER.map(feld).join('')}
+            <div class="feld"><input type="checkbox" data-an="tags" title="Diese Tags zu allen ausgewählten Dateien hinzufügen"><label for="m-tags">Tags dazu</label><input type="text" id="m-tags" data-m="tags" placeholder="mit Komma trennen"></div>
+            ${this._tagVorschlagHtml('m-tags')}
             ${g.every(i => this._exifOk(i)) ? EXIF_FELDER.map(feld).join('') : '<p class="hinweis">EXIF-Felder nur, wenn ausschliesslich WebP- und JPEG-Bilder gewählt sind.</p>'}
             <div class="knoepfe"><button class="btn voll mspeichern" disabled>Bei ${g.length} Dateien speichern</button></div>
             <h3>Aktionen</h3>
@@ -935,10 +944,11 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
         const pruefe = () => { knopf.disabled = !d.querySelector('[data-an]:checked'); };
         d.querySelectorAll('[data-an]').forEach(c => c.addEventListener('change', pruefe));
         d.querySelectorAll('[data-m]').forEach(el => el.addEventListener('input', () => { d.querySelector(`[data-an="${el.dataset.m}"]`).checked = true; pruefe(); }));
+        this._tagChips(d);
         knopf.addEventListener('click', async () => {
             const felder = {};
             d.querySelectorAll('[data-an]:checked').forEach(c => { felder[c.dataset.an] = d.querySelector(`[data-m="${c.dataset.an}"]`).value.trim(); });
-            const namen = Object.keys(felder).map(k => [...META_FELDER, ...EXIF_FELDER].find(([m]) => m === k)[1]).join(', ');
+            const namen = Object.keys(felder).map(k => k === 'tags' ? 'Tags' : [...META_FELDER, ...EXIF_FELDER].find(([m]) => m === k)[1]).join(', ');
             if (!confirm(`${namen} bei ${g.length} Dateien setzen?`)) return;
             await this._metaSpeichern(g.map(i => i.path), felder, knopf);
         });
@@ -963,12 +973,43 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
         this._detailZeichnen();
     }
 
+    /* ---------- Tags (derselbe Wortschatz wie beim Blog) ---------- */
+
+    _tagFeld(i) {
+        if (this._quelle !== 'medien') return '';
+        return `<div class="feld einzeln"><label for="f-tags">Tags</label><input type="text" id="f-tags" data-f="tags" value="${this.esc((i.tags || []).join(', '))}" placeholder="mit Komma trennen"></div>${this._tagVorschlagHtml('f-tags')}`;
+    }
+
+    _tagVorschlagHtml(ziel) {
+        const alle = this.#tree?.tags || [];
+        if (!alle.length) return '';
+        return `<details class="tagwahl" data-ziel="${ziel}"><summary>Vorhandene Tags antippen</summary><div>${alle.map(t => `<button type="button" class="tagchip" data-tag="${this.esc(t)}">${this.esc(t)}</button>`).join('')}</div></details>`;
+    }
+
+    /** Antippen fügt den Tag ans Feld an bzw. nimmt ihn wieder weg */
+    _tagChips(d) {
+        d.querySelectorAll('.tagwahl').forEach(w => {
+            const feld = d.querySelector(`#${w.dataset.ziel}`);
+            const liste = () => feld.value.split(',').map(t => t.trim()).filter(Boolean);
+            const zeigen = () => { const da = liste().map(t => t.toLowerCase()); w.querySelectorAll('.tagchip').forEach(b => b.classList.toggle('an', da.includes(b.dataset.tag.toLowerCase()))); };
+            feld.addEventListener('input', zeigen);
+            w.querySelectorAll('.tagchip').forEach(b => b.addEventListener('click', () => {
+                const t = b.dataset.tag, l = liste();
+                const ohne = l.filter(x => x.toLowerCase() !== t.toLowerCase());
+                feld.value = (ohne.length === l.length ? [...l, t] : ohne).join(', ');
+                feld.dispatchEvent(new Event('input'));
+            }));
+            zeigen();
+        });
+    }
+
     async _metaSpeichern(pfade, felder, knopf) {
         knopf.disabled = true;
         const text = knopf.textContent;
         knopf.textContent = 'Speichert…';
         try {
-            const r = await this._api('POST', '/meta', { body: { pfade, felder } });
+            const r = await this._api('POST', '/meta', { body: { pfade, felder, ...('tags' in felder && pfade.length > 1 ? { tags_hinzufuegen: true } : {}) } });
+            if ('tags' in felder) await this._baumLaden();
             if (r.fehler?.length) this._toastRueck(`${r.geaendert} gespeichert, Fehler: ${r.fehler.join('; ')}`, r.vorgang, true);
             else this._toastRueck(`${r.geaendert} ${r.geaendert === 1 ? 'Datei' : 'Dateien'} gespeichert.`, r.vorgang);
             await this._neuLaden([]);

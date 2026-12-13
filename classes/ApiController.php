@@ -165,6 +165,7 @@ class ApiController extends AbstractApiController
         $baum['quelle'] = $this->q;
         $baum['konvertierung'] = $this->plugin()->konvertierungInfo();
         $baum['hochladen'] = $this->plugin()->hochladenInfo();
+        $baum['tags'] = $this->q === 'medien' ? $this->plugin()->tagVorschlaege() : [];
 
         return ApiResponse::create($baum);
     }
@@ -221,6 +222,7 @@ class ApiController extends AbstractApiController
             'path' => $rel, 'ordner' => dirname($rel) === '.' ? '' : dirname($rel), 'file' => basename($f), 'typ' => $typ,
             'ext' => strtoupper(pathinfo($f, PATHINFO_EXTENSION)),
             'size' => filesize($f), 'mtime' => filemtime($f), 'added' => (int) ($meta['hinzugefuegt'] ?? filemtime($f)), 'width' => $info[0], 'height' => $info[1],
+            'tags' => Tags::normalisieren($meta['tags'] ?? []),
             'title' => $meta['title'] ?? null, 'alt' => $meta['alt'] ?? null, 'caption' => $meta['caption'] ?? null,
             'exif' => $exif, 'backup' => is_file($backup), 'backupSize' => is_file($backup) ? filesize($backup) : null,
             'verweise' => $verweise, 'quelle' => $this->q,
@@ -309,6 +311,9 @@ class ApiController extends AbstractApiController
         $felder = (array) ($this->getRequestBody($request)['felder'] ?? []);
         $exifFelder = array_intersect_key($felder, Exif::EDITIERBAR);
         $metaFelder = array_intersect_key($felder, array_flip(self::META_FELDER));
+        // Tags: Liste in der .meta.yaml; bei mehreren Dateien auf Wunsch zu den vorhandenen hinzufuegen
+        $tags = array_key_exists('tags', $felder) ? Tags::normalisieren($felder['tags'], $this->plugin()->tagVorschlaege()) : null;
+        $tagsDazu = !empty($this->getRequestBody($request)['tags_hinzufuegen']);
         if (isset($exifFelder['datetime']) && $exifFelder['datetime'] !== ''
             && !preg_match('/^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}$/', (string) $exifFelder['datetime'])) {
             throw new ValidationException('Aufnahmedatum im Format JJJJ:MM:TT hh:mm:ss angeben.');
@@ -323,7 +328,7 @@ class ApiController extends AbstractApiController
                 if ($exifFelder) {
                     $j->sichern($abs);
                 }
-                if ($metaFelder) {
+                if ($metaFelder || $tags !== null) {
                     $j->sichern("$abs.meta.yaml");
                 }
                 if ($exifFelder && !preg_match(self::BILD, $abs)) {
@@ -342,7 +347,7 @@ class ApiController extends AbstractApiController
                         throw new \RuntimeException('EXIF konnte nicht geschrieben werden');
                     }
                 }
-                if ($metaFelder) {
+                if ($metaFelder || $tags !== null) {
                     $meta = $this->sidecar($abs);
                     foreach ($metaFelder as $k => $v) {
                         $v = mb_substr(trim((string) $v), 0, 1000);
@@ -350,6 +355,14 @@ class ApiController extends AbstractApiController
                             unset($meta[$k]);
                         } else {
                             $meta[$k] = $v;
+                        }
+                    }
+                    if ($tags !== null) {
+                        $neu = $tagsDazu ? Tags::normalisieren(array_merge(Tags::normalisieren($meta['tags'] ?? []), $tags)) : $tags;
+                        if ($neu) {
+                            $meta['tags'] = $neu;
+                        } else {
+                            unset($meta['tags']);
                         }
                     }
                     $this->schreibeSidecar($abs, $meta);
