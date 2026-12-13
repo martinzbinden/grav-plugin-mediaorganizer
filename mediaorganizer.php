@@ -490,6 +490,10 @@ class MediaorganizerPlugin extends Plugin
         $routes->post('/mediaorganizer/umbenennen', [$c, 'umbenennen']);
         $routes->post('/mediaorganizer/papierkorb', [$c, 'papierkorb']);
         $routes->post('/mediaorganizer/kopieren', [$c, 'kopieren']);
+        $routes->post('/mediaorganizer/ordner', [$c, 'ordner']);
+        $routes->post('/mediaorganizer/verschieben', [$c, 'verschieben']);
+        $routes->post('/mediaorganizer/ordner-umbenennen', [$c, 'ordnerUmbenennen']);
+        $routes->post('/mediaorganizer/ordner-loeschen', [$c, 'ordnerLoeschen']);
         $routes->post('/mediaorganizer/hochladen', [$c, 'hochladen']);
         $routes->get('/mediaorganizer/verlauf', [$c, 'verlauf']);
         $routes->post('/mediaorganizer/rueckgaengig', [$c, 'rueckgaengig']);

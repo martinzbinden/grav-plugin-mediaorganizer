@@ -153,6 +153,73 @@ class Verweise
         return count($this->finde($quelle, $rel));
     }
 
+    /** Suchmuster fuer einen Ordner der Mediathek: media://, user://media/, user/media/, roh und URL-kodiert. */
+    private function ordnerNadeln(string $rel): array
+    {
+        $rel = trim($rel, '/');
+        $n = [];
+        foreach ([$rel, str_replace('%2F', '/', rawurlencode($rel))] as $r) {
+            foreach (["media://$r", "user://media/$r", "user/media/$r"] as $x) {
+                $n[] = $x;
+            }
+        }
+
+        return $n;
+    }
+
+    /** Ordnerverweis: danach folgt «/», ein Abschlusszeichen oder das Zeilenende (nie ein Leerzeichen mitten im Namen). */
+    private static function ordnerRegex(string $nadel): string
+    {
+        return '~(?<=^|[\s(\["\'/=:,|>])' . preg_quote($nadel, '~') . '(?=/|["\')\]?#,|<]|[ \t\r]*$)~m';
+    }
+
+    /** Wie oft wird ein Ordner oder etwas darin verwendet? */
+    public function ordnerAnzahl(string $rel): int
+    {
+        $stellen = [];
+        foreach ($this->ordnerNadeln($rel) as $nadel) {
+            foreach ($this->texte() as $datei => $inhalt) {
+                if (str_contains($inhalt, $nadel) && preg_match_all(self::ordnerRegex($nadel), $inhalt, $m, PREG_OFFSET_CAPTURE)) {
+                    foreach ($m[0] as [, $pos]) {
+                        $stellen["$datei:$pos"] = true;
+                    }
+                }
+            }
+        }
+
+        return count($stellen);
+    }
+
+    /** Alle Verweise in einen umbenannten Mediathek-Ordner umstellen; liefert die Anzahl ersetzter Stellen. */
+    public function ersetzeOrdner(string $altRel, string $neuRel, ?Journal $journal): int
+    {
+        $neu = $this->ordnerNadeln($neuRel);
+        $summe = 0;
+        $inhalte = [];
+        foreach ($this->ordnerNadeln($altRel) as $i => $nadel) {
+            foreach ($this->texte() as $datei => $inhalt) {
+                $inhalt = $inhalte[$datei] ?? $inhalt;
+                if (!str_contains($inhalt, $nadel)) {
+                    continue;
+                }
+                $n = 0;
+                $ergebnis = preg_replace_callback(self::ordnerRegex($nadel), static fn () => $neu[$i], $inhalt, -1, $n);
+                if ($n > 0 && is_string($ergebnis)) {
+                    $inhalte[$datei] = $ergebnis;
+                    $summe += $n;
+                }
+            }
+        }
+        foreach ($inhalte as $datei => $inhalt) {
+            $abs = $this->user . '/' . $datei;
+            $journal?->sichern($abs);
+            file_put_contents($abs, $inhalt);
+            $this->texte[$datei] = $inhalt;
+        }
+
+        return $summe;
+    }
+
     /**
      * Verweise von $altRel auf $neuRel umstellen (gleiche Ablage). Jede geaenderte
      * Datei wird vorher im Journal gesichert. Liefert Anzahl ersetzter Stellen.

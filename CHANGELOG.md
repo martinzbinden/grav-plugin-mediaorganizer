@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.6.0 – 2026-12-13
+
+- **Neuer Ordner** im Ordnerbaum der Mediathek (im geöffneten Ordner).
+- **Verschieben:** ausgewählte Dateien in einen anderen Ordner der Mediathek.
+  Bildtexte, Originalsicherung (`_original`) und Reihenfolge gehen mit, Verweise in
+  Seiten und Konfiguration werden angepasst, im Verlauf rückgängig zu machen.
+  Gibt es den Dateinamen im Ziel schon, bleibt die Datei, wo sie ist. Vor dem
+  Verschieben in einen öffentlichen Bereich der Downloadseite wird nachgefragt.
+- **Ordner umbenennen und in den Papierkorb** (Knöpfe im Detailbereich, wenn keine
+  Datei gewählt ist). Beim Umbenennen werden Verweise auf den Ordner und seine
+  Dateien (`media://`, `user://media/`, `user/media/`) angepasst. Vor dem Löschen
+  steht, wie viele Dateien betroffen sind und ob sie verwendet werden; der Ordner
+  lässt sich im Verlauf zurückholen. Bereiche der Downloadseite bleiben geschützt.
+- Beim Umbenennen einer Datei geht die Originalsicherung (`_original`) mit.
+
 ## 1.5.1 – 2026-12-12
 
 - Sichtbare Ablagezone «Dateien hochladen» im Detailbereich (wenn keine Datei

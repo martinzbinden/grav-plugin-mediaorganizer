@@ -298,6 +298,9 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
 .hochlade ul { margin: .35rem 0 0; padding-left: 1.1rem; font-size: .76rem; color: #b91c1c; }
 .hochlade .gut { color: var(--akzent); font-weight: 600; }
 .btn.hoch { white-space: nowrap; }
+.btn.neuordner { font-size: .72rem; padding: .15rem .45rem; margin-left: auto; margin-right: .3rem; white-space: nowrap; }
+.schieben { display: flex; gap: .35rem; flex-wrap: wrap; width: 100%; }
+.schiebziel { flex: 1; min-width: 0; padding: .35rem .4rem; border-radius: .4rem; border: 1px solid var(--akzent); background: transparent; color: inherit; font-size: inherit; }
 .ablage { display: flex; flex-direction: column; gap: .25rem; align-items: center; text-align: center; padding: 1.1rem .8rem; margin: .5rem 0 .9rem; border: 2px dashed var(--akzent); border-radius: .6rem; color: var(--akzent); cursor: pointer; background: color-mix(in srgb, var(--akzent) 5%, transparent); }
 .ablage span { color: var(--leise); font-size: .78rem; }
 .ablage:hover, .ablage:focus-visible, .ablage.an { background: color-mix(in srgb, var(--akzent) 16%, transparent); outline: none; }
@@ -358,7 +361,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
     <span class="rechts"><span class="anzahl leise"></span><button class="umschalt auswahl nurschmal" title="Antippen markiert mehrere Dateien">Auswählen</button><button class="btn voll hoch nurdateien" title="Dateien in den geöffneten Ordner hochladen (oder auf die Dateiansicht ziehen)">⬆ Hochladen</button><input type="file" class="dateiwahl" multiple hidden><button class="btn alle">Alle auswählen</button><button class="umschalt detailknopf" title="Details ein-/ausblenden (D)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg><span>Details</span><span class="kbd">D</span></button></span>
   </div>
   <div class="body">
-    <aside class="baum"><div class="baumkopf"><span class="titel leise">Ordner</span><button class="icon baumknopf" title="Ordnerbaum ausblenden (B)">✕</button></div><div class="baumliste"></div></aside>
+    <aside class="baum"><div class="baumkopf"><span class="titel leise">Ordner</span><button class="btn neuordner" title="Neuen Ordner im geöffneten Ordner anlegen">＋ Neuer Ordner</button><button class="icon baumknopf" title="Ordnerbaum ausblenden (B)">✕</button></div><div class="baumliste"></div></aside>
     <section class="main" tabindex="0"><div class="pfad"></div><div class="hochlade" hidden></div><div class="inhalt"><p class="leer">Wird geladen…</p></div></section>
     <div class="schleier"></div>
     <aside class="detail"><div class="detailkopf"><strong class="leise">Details</strong><button class="icon detailzu" title="Schliessen">✕</button></div><div class="detailinhalt"></div></aside>
@@ -397,6 +400,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
         gr.addEventListener('input', () => { this.#prefs.size = +gr.value; this.style.setProperty('--gr', `${gr.value}px`); this._prefsSpeichern(); });
         this.$('.alle').addEventListener('click', () => this._alleWaehlen());
         this._hochladenVerdrahten();
+        this.$('.neuordner').addEventListener('click', () => this._neuerOrdner());
         this.$('.baumknopf').addEventListener('click', () => this._umschalten('baum'));
         this.$('.ordnerknopf').addEventListener('click', () => this._umschalten('baum'));
         this.$('.detailknopf').addEventListener('click', () => this._umschalten('details'));
@@ -460,7 +464,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
         try { l = await this._api('GET', '/verlauf'); } catch (e) { inhalt.innerHTML = `<p class="leer">${this.esc(e.message)}</p>`; return; }
         this.$('.anzahl').textContent = l.length === 1 ? '1 Vorgang' : `${l.length} Vorgänge`;
         if (!l.length) { inhalt.innerHTML = '<p class="leer">Noch keine Änderungen.</p>'; return; }
-        const aktion = { konvertieren: 'Umgewandelt', automatisch: 'Automatisch umgewandelt', optimieren: 'Optimiert', umbenennen: 'Umbenannt', papierkorb: 'Papierkorb', kopieren: 'Kopiert', texte: 'Texte/EXIF', wiederherstellen: 'Original zurück', rueckgaengig: 'Rückgängig' };
+        const aktion = { konvertieren: 'Umgewandelt', automatisch: 'Automatisch umgewandelt', optimieren: 'Optimiert', umbenennen: 'Umbenannt', verschieben: 'Verschoben', 'ordner-umbenennen': 'Ordner umbenannt', papierkorb: 'Papierkorb', kopieren: 'Kopiert', texte: 'Texte/EXIF', wiederherstellen: 'Original zurück', rueckgaengig: 'Rückgängig' };
         inhalt.innerHTML = `<table class="vtab"><thead><tr><th>Zeit</th><th>Vorgang</th><th>Ablage</th><th>Benutzer</th><th>Dateien</th><th></th></tr></thead><tbody>
             ${l.map(v => `<tr class="${v.status === 'rueckgaengig' ? 'status-rueckgaengig' : ''}">
               <td>${this.unixDatum(v.zeit)}</td>
@@ -517,6 +521,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             return h;
         };
         const liste = this.$('.baumliste');
+        this.$('.neuordner').hidden = this._quelle !== 'medien';
         liste.innerHTML = zeile(this.#tree, 0);
         liste.querySelectorAll('[data-auf]').forEach(el => el.addEventListener('click', ev => {
             ev.stopPropagation();
@@ -763,7 +768,10 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             const l = this._liste || [];
             const zone = this._hochladenErlaubt() ? `<div class="ablage" tabindex="0" role="button"><strong>⬆ Dateien hochladen</strong><span>Hierher ziehen oder antippen.<br>Sie landen in «${this.esc(this._ordner || this._wurzelName || 'Medien')}».</span></div>` : '';
             d.innerHTML = `<h3>${this.esc(this._wurzelName || 'Medien')}</h3>${zone}<p class="leise">Datei anklicken für Details. Strg/⌘-Klick oder Umschalt-Klick wählt mehrere Dateien für Massenbearbeitung, ZIP oder Optimierung. Doppelklick oder Enter öffnet ein Bild im Vollbild bzw. lädt eine andere Datei herunter.</p>
+                ${this._quelle === 'medien' && this._ordner && !this._istBereich(this._ordner) ? '<div class="knoepfe ordnerknoepfe"><button class="btn ordnerumben">Ordner umbenennen…</button><button class="btn warn ordnerweg">Ordner in den Papierkorb</button></div>' : ''}
                 ${l.length ? `<div class="knoepfe"><button class="btn zipordner">Ordner als ZIP${this.#prefs.rekursiv ? ' (inkl. Unterordner)' : ''}</button></div>` : ''}`;
+            d.querySelector('.ordnerumben')?.addEventListener('click', () => this._ordnerUmbenennen());
+            d.querySelector('.ordnerweg')?.addEventListener('click', ev => this._ordnerLoeschen(ev.target));
             d.querySelector('.zipordner')?.addEventListener('click', ev => this._zip(this.#prefs.rekursiv ? null : l.map(i => i.path), ev.target));
             const z = d.querySelector('.ablage');
             if (z) {
@@ -1042,6 +1050,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
     _orgKnoepfe(mehrere = false) {
         return `${mehrere ? '' : '<button class="btn umben">Umbenennen…</button>'}
             ${this._quelle === 'seiten' ? '<button class="btn kopie">In Mediathek kopieren…</button>' : ''}
+            ${this._quelle === 'medien' ? `<span class="schieben"><select class="schiebziel" title="Zielordner"><option value="" disabled selected>Verschieben nach…</option>${this._ordnerOptionen()}</select><button class="btn schieb">Verschieben</button></span>` : ''}
             <button class="btn warn papier">In den Papierkorb</button>`;
     }
 
@@ -1053,6 +1062,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
         d.querySelector('.umben')?.addEventListener('click', () => this._umbenennen(g[0]));
         d.querySelector('.kopie')?.addEventListener('click', ev => this._kopieren(g, ev.target));
         d.querySelector('.papier')?.addEventListener('click', ev => this._papierkorb(g, ev.target));
+        d.querySelector('.schieb')?.addEventListener('click', ev => this._verschieben(g, d.querySelector('.schiebziel'), ev.target));
         const box = d.querySelector('.verweise');
         if (box && g.length === 1) {
             this._api('GET', '/verweise', { params: { pfad: g[0].path } }).then(l => {
@@ -1074,6 +1084,83 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             await this._baumLaden();
             await this._neuLaden([i.path]);
         } catch (e) { this._toast(e.message, true); }
+    }
+
+    /* ---------- Ordner und Verschieben ---------- */
+
+    /** Alle Ordner der Mediathek als <option>, eingerückt nach Tiefe (Wert = Pfad, Wurzel = «/») */
+    _ordnerOptionen() {
+        const zeilen = [];
+        const lauf = (k, tiefe) => {
+            zeilen.push(`<option value="${this.esc(k.path || '/')}" data-zugang="${k.zugang || ''}">${'  '.repeat(tiefe)}${this.esc(k.name)}</option>`);
+            k.kinder.forEach(c => lauf(c, tiefe + 1));
+        };
+        if (this.#tree) lauf(this.#tree, 0);
+        return zeilen.join('');
+    }
+
+    async _neuerOrdner() {
+        const eltern = this._ordner || '';
+        const name = prompt(`Name des neuen Ordners in «${eltern || this._wurzelName || 'Medien'}»:`);
+        if (!name || !name.trim()) return;
+        try {
+            const r = await this._api('POST', '/ordner', { body: { ordner: eltern, name: name.trim() } });
+            await this._baumLaden();
+            await this._ordnerLaden(r.ordner, true);
+            this._toast(`Ordner «${r.ordner}» angelegt.`);
+        } catch (e) { this._toast(e.message, true); }
+    }
+
+    _istBereich(ordner) {
+        return !ordner.includes('/') && !!this.#tree?.kinder.some(k => k.path === ordner && k.zugang);
+    }
+
+    async _ordnerUmbenennen() {
+        const alt = this._ordner;
+        const bisher = alt.split('/').pop();
+        const name = prompt(`Neuer Name für den Ordner «${alt}». Verweise in Seiten und Konfiguration werden angepasst.`, bisher);
+        if (!name || name.trim() === bisher) return;
+        try {
+            const r = await this._api('POST', '/ordner-umbenennen', { body: { ordner: alt, name: name.trim() } });
+            this._toastRueck(`Ordner umbenannt${r.verweise ? `, ${r.verweise} Verweis${r.verweise === 1 ? '' : 'e'} angepasst` : ''}.`, r.vorgang);
+            this.#sel.clear();
+            await this._baumLaden();
+            await this._ordnerLaden(r.ordner, true);
+        } catch (e) { this._toast(e.message, true); }
+    }
+
+    async _ordnerLoeschen(knopf) {
+        const ordner = this._ordner;
+        knopf.disabled = true;
+        try {
+            const p = await this._api('POST', '/ordner-loeschen', { body: { ordner, pruefen: true } });
+            const inhalt = p.dateien ? `mit ${p.dateien} ${p.dateien === 1 ? 'Datei' : 'Dateien'} (${this.mb(p.bytes)}, inkl. Unterordner)` : '(leer)';
+            const warnung = p.verwendet ? `\n\nAchtung: ${p.verwendet} ${p.verwendet === 1 ? 'Stelle' : 'Stellen'} in Seiten oder der Konfiguration verwenden diesen Ordner oder Dateien darin.` : '';
+            if (!confirm(`Ordner «${ordner}» ${inhalt} in den Papierkorb legen?${warnung}\n\nEr wird gesichert und lässt sich im Verlauf zurückholen.`)) { knopf.disabled = false; return; }
+            const r = await this._api('POST', '/ordner-loeschen', { body: { ordner } });
+            this._toastRueck('Ordner in den Papierkorb gelegt.', r.vorgang);
+            this.#sel.clear();
+            await this._baumLaden();
+            await this._ordnerLaden(ordner.split('/').slice(0, -1).join('/'), true);
+        } catch (e) { this._toast(e.message, true); knopf.disabled = false; }
+    }
+
+    async _verschieben(g, wahl, knopf) {
+        const ziel = wahl.value === '/' ? '' : wahl.value;
+        if (!wahl.value) { this._toast('Bitte zuerst den Zielordner wählen.', true); return; }
+        const bereich = ziel.split('/')[0];
+        const oeffentlich = this.#tree.kinder.some(k => k.path === bereich && k.zugang === 'oeffentlich');
+        if (oeffentlich && !confirm(`«${ziel}» ist auf der Downloadseite öffentlich. ${g.length === 1 ? 'Die Datei' : `Die ${g.length} Dateien`} dorthin verschieben?`)) return;
+        knopf.disabled = true;
+        try {
+            const r = await this._api('POST', '/verschieben', { body: { pfade: g.map(i => i.path), ziel } });
+            const was = `${r.verschoben} ${r.verschoben === 1 ? 'Datei' : 'Dateien'} verschoben${r.verweise ? `, ${r.verweise} Verweis${r.verweise === 1 ? '' : 'e'} angepasst` : ''}`;
+            this._toastRueck(`${was}${r.fehler.length ? `, Fehler: ${r.fehler.join('; ')}` : ''}.`, r.vorgang, r.fehler.length > 0);
+            this.#sel.clear();
+            await this._baumLaden();
+            await this._neuLaden([]);
+        } catch (e) { this._toast(e.message, true); }
+        knopf.disabled = false;
     }
 
     /* ---------- Hochladen ---------- */

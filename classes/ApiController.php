@@ -589,6 +589,14 @@ class ApiController extends AbstractApiController
         if (is_file("$abs.meta.yaml")) {
             rename("$abs.meta.yaml", "$ziel.meta.yaml");
         }
+        // Originalsicherung mitnehmen, damit «Original zurueck» weiter geht (nie eine vorhandene ueberschreiben)
+        $original = dirname($abs) . '/_original/' . basename($abs);
+        $zielOriginal = dirname($abs) . '/_original/' . $name;
+        if ($this->q === 'medien' && is_file($original) && !file_exists($zielOriginal)) {
+            $j->sichern($original);
+            $j->sichern($zielOriginal);
+            rename($original, $zielOriginal);
+        }
         $order = dirname($abs) . '/media_order.yaml';
         if (is_file($order)) {
             $d = Yaml::parse((string) file_get_contents($order)) ?: [];
@@ -630,6 +638,238 @@ class ApiController extends AbstractApiController
         $this->cacheUngueltig();
 
         return ApiResponse::create(['entfernt' => $ok, 'fehler' => $fehler, 'vorgang' => $id]);
+    }
+
+    /** POST …/ordner {ordner, name} — neuen Ordner in der Mediathek anlegen */
+    public function ordner(ServerRequestInterface $request): ResponseInterface
+    {
+        $this->start($request, true);
+        $body = $this->getRequestBody($request);
+        $eltern = $this->medienOrdner((string) ($body['ordner'] ?? ''));
+        $name = $this->ordnerName((string) ($body['name'] ?? ''));
+        $ziel = $eltern . '/' . $name;
+        if (file_exists($ziel)) {
+            throw new ValidationException("«$name» gibt es hier schon.");
+        }
+        if (!is_writable($eltern) || !mkdir($ziel, 0755)) {
+            throw new ValidationException('In diesem Ordner darf der Server nicht schreiben.');
+        }
+        $this->cacheUngueltig();
+
+        return ApiResponse::create(['ordner' => $this->rel($ziel)]);
+    }
+
+    /**
+     * POST …/verschieben {pfade, ziel} — Dateien in einen anderen Ordner der Mediathek. Bildtexte (.meta.yaml), die
+     * Originalsicherung (_original) und die Reihenfolge gehen mit, Verweise in Seiten und Konfiguration werden
+     * angepasst; alles steht im Verlauf und lässt sich rückgängig machen.
+     */
+    public function verschieben(ServerRequestInterface $request): ResponseInterface
+    {
+        $this->start($request, true);
+        $zielDir = $this->medienOrdner((string) ($this->getRequestBody($request)['ziel'] ?? ''));
+        if (!is_writable($zielDir)) {
+            throw new ValidationException('In diesen Ordner darf der Server nicht schreiben.');
+        }
+        $zielRel = $this->rel($zielDir);
+        $pfade = $this->pfade($request);
+        $j = $this->vorgang('verschieben', (count($pfade) === 1 ? basename($pfade[0]) : count($pfade) . ' Dateien') . ' verschoben nach ' . ($zielRel ?: 'Mediathek'));
+        $neu = [];
+        $fehler = [];
+        $verweise = 0;
+        foreach ($pfade as $rel) {
+            try {
+                $abs = $this->dateiPfad($rel);
+                if (dirname($abs) === $zielDir) {
+                    continue;
+                }
+                $name = basename($abs);
+                $ziel = "$zielDir/$name";
+                $original = dirname($abs) . "/_original/$name";
+                $zielOriginal = "$zielDir/_original/$name";
+                if (file_exists($ziel) || (is_file($original) && file_exists($zielOriginal))) {
+                    throw new \RuntimeException('gibt es im Zielordner schon (zuerst umbenennen)');
+                }
+                foreach ([$abs, $ziel, "$abs.meta.yaml", "$ziel.meta.yaml", dirname($abs) . '/media_order.yaml', "$zielDir/media_order.yaml"] as $f) {
+                    $j->sichern($f);
+                }
+                if (!rename($abs, $ziel)) {
+                    throw new \RuntimeException('Verschieben fehlgeschlagen');
+                }
+                if (is_file("$abs.meta.yaml")) {
+                    rename("$abs.meta.yaml", "$ziel.meta.yaml");
+                }
+                if (is_file($original)) {
+                    if (!is_dir("$zielDir/_original")) {
+                        mkdir("$zielDir/_original", 0755);
+                    }
+                    $j->sichern($original);
+                    $j->sichern($zielOriginal);
+                    rename($original, $zielOriginal);
+                }
+                $this->reihenfolge(dirname($abs), fn (array $o) => array_values(array_diff($o, [$name])));
+                $this->reihenfolge($zielDir, fn (array $o) => array_values(array_unique([...$o, $name])));
+                $verweise += $this->plugin()->verweise()->ersetze($this->q, $this->rel($abs), $this->rel($ziel), $j);
+                $this->kopienLoeschen($abs);
+                $neu[] = $this->rel($ziel);
+            } catch (\Throwable $e) {
+                $fehler[] = basename($rel) . ': ' . $e->getMessage();
+            }
+        }
+        $id = $j->abschliessen();
+        $this->cacheUngueltig();
+
+        return ApiResponse::create(['verschoben' => count($neu), 'neu' => $neu, 'ziel' => $zielRel, 'verweise' => $verweise, 'fehler' => $fehler, 'vorgang' => $id]);
+    }
+
+    /** POST …/ordner-umbenennen {ordner, name} — Ordner umbenennen; Verweise auf ihn und seine Dateien gehen mit. */
+    public function ordnerUmbenennen(ServerRequestInterface $request): ResponseInterface
+    {
+        $this->start($request, true);
+        $body = $this->getRequestBody($request);
+        $alt = $this->aenderbarerOrdner((string) ($body['ordner'] ?? ''));
+        $name = $this->ordnerName((string) ($body['name'] ?? ''));
+        $neu = dirname($alt) . '/' . $name;
+        $altRel = $this->rel($alt);
+        if ($neu === $alt) {
+            return ApiResponse::create(['ordner' => $altRel, 'verweise' => 0, 'vorgang' => null]);
+        }
+        if (file_exists($neu)) {
+            throw new ValidationException("«$name» gibt es hier schon.");
+        }
+        if (!str_contains($altRel, '/') && $this->plugin()->bereichZugang($name) !== null) {
+            throw new ValidationException("«$name» ist ein Bereich der Downloadseite.");
+        }
+        $neuRel = $this->rel($neu);
+        $j = $this->vorgang('ordner-umbenennen', "Ordner $altRel → $name");
+        try {
+            $j->ordnerUmbenennen($alt, $neu);
+        } catch (\RuntimeException $e) {
+            $j->verwerfen();
+            throw new ValidationException($e->getMessage());
+        }
+        $verweise = $this->plugin()->verweise()->ersetzeOrdner($altRel, $neuRel, $j);
+        $id = $j->abschliessen();
+        $this->cacheUngueltig();
+
+        return ApiResponse::create(['ordner' => $neuRel, 'verweise' => $verweise, 'vorgang' => $id]);
+    }
+
+    /**
+     * POST …/ordner-loeschen {ordner, pruefen} — Ordner samt Inhalt in den Papierkorb (im Verlauf zurueckzuholen).
+     * Mit pruefen=true nur zaehlen: Dateien, Groesse, Verwendungen.
+     */
+    public function ordnerLoeschen(ServerRequestInterface $request): ResponseInterface
+    {
+        $this->start($request, true);
+        $body = $this->getRequestBody($request);
+        $dir = $this->aenderbarerOrdner((string) ($body['ordner'] ?? ''));
+        $rel = $this->rel($dir);
+        $dateien = [];
+        $ordner = [];
+        $bytes = 0;
+        $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
+        foreach ($it as $f) {
+            if ($f->isLink()) {
+                throw new ValidationException('Der Ordner enthält Verknüpfungen (Symlinks) und wird nicht gelöscht.');
+            }
+            if ($f->isDir()) {
+                $ordner[] = $f->getPathname();
+            } else {
+                $dateien[] = $f->getPathname();
+                $bytes += $f->getSize();
+            }
+        }
+        $ordner[] = $dir;
+        $sichtbar = count(array_filter($dateien, fn ($f) => !str_contains($f, '/_original/') && $this->plugin()->istSichtbar(basename($f), 'medien')));
+        if (!empty($body['pruefen'])) {
+            return ApiResponse::create(['dateien' => $sichtbar, 'bytes' => $bytes, 'verwendet' => $this->plugin()->verweise()->ordnerAnzahl($rel)]);
+        }
+        $max = (int) $this->plugin()->cfg('verlauf.max_mb', 1000);
+        if ($max > 0 && $bytes > $max * 1048576) {
+            throw new ValidationException("Der Ordner ist grösser als der Verlauf fassen kann ($max MB). Bitte in Teilen löschen.");
+        }
+        $j = $this->vorgang('papierkorb', "Ordner $rel ($sichtbar " . ($sichtbar === 1 ? 'Datei' : 'Dateien') . ') in den Papierkorb gelegt');
+        try {
+            foreach ($dateien as $f) {
+                $j->sichern($f);
+            }
+            foreach ($dateien as $f) {
+                if (!unlink($f)) {
+                    throw new \RuntimeException('Löschen fehlgeschlagen: ' . basename($f));
+                }
+                $this->kopienLoeschen($f);
+            }
+            foreach ($ordner as $o) {
+                $j->ordnerEntfernen($o);
+            }
+        } catch (\RuntimeException $e) {
+            $j->abschliessen();
+            throw new ValidationException($e->getMessage() . ' – Bereits Gelöschtes lässt sich im Verlauf zurückholen.');
+        }
+        $id = $j->abschliessen();
+        $this->cacheUngueltig();
+
+        return ApiResponse::create(['entfernt' => $sichtbar, 'vorgang' => $id]);
+    }
+
+    /** Ordner, der umbenannt oder geloescht werden darf: nicht die Mediathek selbst, kein Bereich der Downloadseite. */
+    private function aenderbarerOrdner(string $rel): string
+    {
+        $abs = $this->medienOrdner($rel);
+        $rel = $this->rel($abs);
+        if ($rel === '') {
+            throw new ValidationException('Die Mediathek selbst lässt sich nicht ändern.');
+        }
+        if (!str_contains($rel, '/') && $this->plugin()->bereichZugang($rel) !== null) {
+            throw new ValidationException("«$rel» ist ein Bereich der Downloadseite; zuerst in den Einstellungen ändern.");
+        }
+        if (!is_writable(dirname($abs)) || !is_writable($abs)) {
+            throw new ValidationException('Der Server darf diesen Ordner nicht ändern.');
+        }
+
+        return $abs;
+    }
+
+    private function ordnerName(string $name): string
+    {
+        $name = trim($name);
+        if ($name === '' || mb_strlen($name) > 100 || $name[0] === '.' || preg_match('~[\\\\/:*?"<>|\x00-\x1f]~', $name)
+            || $this->plugin()->ausgeblendet($name)) {
+            throw new ValidationException('Ungültiger Ordnername.');
+        }
+
+        return $name;
+    }
+
+    /** Vorhandener, sichtbarer Ordner der Mediathek (nicht in Seitenordnern) -> absoluter Pfad. */
+    private function medienOrdner(string $rel): string
+    {
+        if ($this->q !== 'medien') {
+            throw new ValidationException('Das geht nur in der Mediathek.');
+        }
+        $rel = trim(str_replace('\\', '/', $rel), '/');
+        $abs = $this->plugin()->pfad($rel, 'medien');
+        $segmente = $rel === '' ? [] : explode('/', $rel);
+        if (!$abs || !is_dir($abs) || array_filter($segmente, fn ($s) => $s === '' || $s[0] === '.' || $this->plugin()->ausgeblendet($s))) {
+            throw new ValidationException('Diesen Ordner gibt es nicht.');
+        }
+
+        return $abs;
+    }
+
+    /** media_order.yaml eines Ordners anpassen, falls es eine gibt. */
+    private function reihenfolge(string $dir, callable $aendern): void
+    {
+        $datei = "$dir/media_order.yaml";
+        if (!is_file($datei)) {
+            return;
+        }
+        $d = Yaml::parse((string) file_get_contents($datei)) ?: [];
+        if (isset($d['media_order']) && is_array($d['media_order'])) {
+            $d['media_order'] = $aendern($d['media_order']);
+            file_put_contents($datei, Yaml::dump($d, 99, 2));
+        }
     }
 
     /** POST …/kopieren {pfade, ziel} — Seitenmedien in einen Mediathek-Ordner kopieren (Originale bleiben) */

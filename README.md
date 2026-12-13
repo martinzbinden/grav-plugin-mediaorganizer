@@ -88,6 +88,11 @@ Galerie/Liste wie in der Mediathek. Zusätzlich:
 - **Umwandeln/Optimieren/Umbenennen:** ändert sich der Dateiname, werden die
   Verweise in den Seiten mitgeführt.
 - **In die Mediathek kopieren**, **In den Papierkorb**.
+- **Neuer Ordner** und **Verschieben** (nur Mediathek): Texte, Originalsicherung,
+  Reihenfolge und Verweise gehen mit.
+- **Ordner umbenennen / in den Papierkorb:** Verweise gehen beim Umbenennen mit
+  (nicht erkannt: Pfade ohne `media://` bzw. `user/media/`). Bereiche der
+  Downloadseite lassen sich so nicht ändern.
 - Rechte: Ansehen `api.pages.read`, Ändern `api.pages.write`.
 
 ## Verlauf und Rückgängig
@@ -224,6 +229,8 @@ ZipArchive (ZIP-Downloads). Für die Downloadseite zusätzlich `login` und `emai
 `POST optimieren {pfade, max, qualitaet}`, `POST konvertieren {pfade}`,
 `POST wiederherstellen {pfade}`, `verweise?pfad=`,
 `POST umbenennen {pfad, name}`, `POST kopieren {pfade, ziel}`,
+`POST ordner {ordner, name}`, `POST verschieben {pfade, ziel}`,
+`POST ordner-umbenennen {ordner, name}`, `POST ordner-loeschen {ordner, pruefen}`,
 `POST papierkorb {pfade}`, `POST hochladen` (multipart: `dateien[]`, `ordner`), `verlauf`, `POST rueckgaengig {id, erzwingen}`.
 Alle Dateiaufrufe nehmen `quelle=medien|seiten` (Standard `medien`).
 

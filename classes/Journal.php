@@ -146,6 +146,27 @@ class Journal
         $this->index[$rel] = $n;
     }
 
+    /** Ordner umbenennen und vermerken (die Dateien darin werden nicht kopiert; Rueckgaengig benennt zurueck). */
+    public function ordnerUmbenennen(string $alt, string $neu): void
+    {
+        $von = self::rel($alt);
+        $nach = self::rel($neu);
+        if ($von === null || $nach === null || !rename($alt, $neu)) {
+            throw new \RuntimeException('Ordner konnte nicht umbenannt werden');
+        }
+        $this->vorgang['ordner'][] = ['von' => $von, 'nach' => $nach];
+    }
+
+    /** Leeren Ordner entfernen und vermerken (Rueckgaengig legt ihn wieder an). */
+    public function ordnerEntfernen(string $dir): void
+    {
+        $rel = self::rel($dir);
+        if ($rel === null || !rmdir($dir)) {
+            throw new \RuntimeException('Ordner konnte nicht entfernt werden: ' . basename($dir));
+        }
+        $this->vorgang['ordner'][] = ['weg' => $rel];
+    }
+
     /** Zustand danach festhalten und speichern; ohne Aenderung wird nichts gespeichert. */
     public function abschliessen(): ?string
     {
@@ -153,7 +174,7 @@ class Journal
             return $this->id;
         }
         $this->offen = false;
-        $geaendert = false;
+        $geaendert = !empty($this->vorgang['ordner']);
         foreach ($this->vorgang['eintraege'] as &$e) {
             $abs = self::abs($e['datei']);
             $e['nachher'] = ($abs && is_file($abs)) ? md5_file($abs) : null;
@@ -247,9 +268,29 @@ class Journal
             return ['ok' => false, 'konflikte' => $konflikte];
         }
         $j = self::neu($basis, 'rueckgaengig', 'Rückgängig: ' . $v['text'], $benutzer, $v['quelle'] ?? '');
+        // Ordner zuerst: Umbenennungen zurueck, entfernte Ordner (oberste zuerst) wieder anlegen
+        foreach (array_reverse($v['ordner'] ?? []) as $o) {
+            if (isset($o['weg'])) {
+                $dir = self::abs($o['weg']);
+                if ($dir && !is_dir($dir)) {
+                    mkdir($dir, 0755, true);
+                }
+                continue;
+            }
+            $von = self::abs($o['von']);
+            $nach = self::abs($o['nach']);
+            if (!$von || !$nach || !is_dir($nach) || file_exists($von)) {
+                $j->verwerfen();
+                throw new \RuntimeException('Ordner wurde seither verändert, Rückgängig nicht möglich');
+            }
+            $j->ordnerUmbenennen($nach, $von);
+        }
         foreach ($v['eintraege'] as $e) {
             $abs = self::abs($e['datei']);
             if ($abs) {
+                if ($e['vorher'] !== null && !is_dir(dirname($abs))) {
+                    mkdir(dirname($abs), 0755, true);
+                }
                 $j->sichern($abs);
             }
         }
@@ -266,7 +307,12 @@ class Journal
                 @chmod($abs, 0644);
             } elseif (is_file($abs)) {
                 unlink($abs);
-                self::leereOrdnerEntfernen(dirname($abs));
+                // Verschieben legt keine Ordner an: Zielordner behalten (hoechstens eine leere Originalsicherung entfernen)
+                if (($v['aktion'] ?? '') !== 'verschieben') {
+                    self::leereOrdnerEntfernen(dirname($abs));
+                } elseif (basename(dirname($abs)) === '_original') {
+                    @rmdir(dirname($abs)); // nur wenn leer
+                }
             }
         }
         $neu = $j->abschliessen();
