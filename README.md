@@ -70,6 +70,48 @@ Kopien verwenden (`medium.cropResize(…)`), sie enthalten keine EXIF-/Standortd
 {% endfor %}
 ```
 
+### Freigabe-Tag
+
+Mit `tag_oeffentlich: public` (Name frei wählbar) liefert `mo_bilder` nur Bilder, die **zusätzlich**
+dieses Tag tragen. So entscheidet die Redaktion je Bild, was die Website zeigen darf; alle anderen
+Tags dienen nur der Ordnung. Das ist eine Marke, kein Zugriffsschutz: Dateien der Mediathek bleiben
+über ihre Adresse abrufbar. Was geschützt sein muss, gehört in eine eigene Ablage (unten).
+
+## Videos
+
+MP4, M4V, WebM und MOV erscheinen als Kachel mit Standbild und Dauer; der Detailbereich hat einen
+Player. Abgespielt und heruntergeladen wird über einen signierten Link
+(`/mediaorganizer-strom?q=…&p=…&s=…`, sechs Stunden gültig, mit Vorspulen). Den Link gibt es nur
+nach der Rechteprüfung im Admin; wer ihn hat, kann das Video in dieser Zeit ohne Anmeldung abrufen.
+Sperrt ein anderes Plugin die ganze Website, muss es diese Adresse durchlassen.
+
+Standbild, Dauer und Bildgrösse liest der Browser beim ersten Anzeigen aus dem Video (auf dem Server
+braucht es kein ffmpeg) und legt sie neben der Datei ab: `<datei>.poster.jpg` und `video:` in der
+`.meta.yaml`. Dafür braucht es `api.media.write`; ohne Schreibrecht bleiben Kacheln ohne Standbild.
+«Dieses Bild als Standbild» im Detailbereich nimmt die Stelle, an der der Player gerade steht.
+Formate, die der Browser nicht abspielt (z. B. ProRes), bekommen kein Standbild.
+
+## Zusätzliche Ablagen
+
+Neben Mediathek und Seitenmedien lassen sich weitere Ordner als eigene Reiter einbinden, gedacht für
+Material, das nicht in die öffentliche Mediathek gehört, z. B. Videos mit Personen im Bild:
+
+```yaml
+ablagen:
+  - id: videos                     # Kleinbuchstaben, Ziffern, Bindestrich
+    titel: 'Videos'
+    pfad: 'user://data/videos'     # Stream oder Ordner relativ zum Grav-Ordner, am besten ausserhalb des Webverzeichnisses
+    recht: 'api.media.write'       # zusätzlich zu api.media.read/write nötig; leer = keines
+```
+
+Das Plugin legt den Ordner an und sperrt ihn per `.htaccess` (Apache). Ablagen erscheinen nie auf der
+Website: kein `mo_bilder`, keine Downloadseite. Es gibt Ordner, Texte, Tags, Umbenennen, Verschieben
+und Papierkorb, aber weder Hochladen noch ZIP, Umwandeln, Optimieren oder «Verwendet in». Weil die
+Dateien zu gross zum Kopieren sind, laufen Umbenennen und Verschieben ohne Verlauf; der Papierkorb
+ist der Ordner `_papierkorb` der Ablage und wird nach `verlauf.tage` Tagen geleert. Änderungen an
+Texten und Tags stehen wie gewohnt im Verlauf. Bilder in einer Ablage werden ohne verkleinerte Kopie
+angezeigt (bis 8 MB). Dateien legt ein anderes Plugin oder ein Skript in die Ablage.
+
 ## Konvertierung
 
 Optional (`konvertierung.aktiv`): Bilder, die im Admin in die Mediathek

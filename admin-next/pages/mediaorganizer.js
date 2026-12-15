@@ -51,7 +51,7 @@ class Mediaorganizer extends HTMLElement {
         if ('treeZu' in this.#prefs) { this.#prefs.baum = !this.#prefs.treeZu; delete this.#prefs.treeZu; }
         // Ablage: medien (Mediathek), seiten (Seitenmedien) oder verlauf
         const u = new URLSearchParams(location.search).get('ansicht');
-        this._quelle = ['medien', 'seiten', 'verlauf'].includes(u) ? u : 'medien';
+        this._quelle = /^[a-z][a-z0-9-]{1,30}$/.test(u || '') ? u : 'medien';   // medien, seiten, verlauf oder eine Ablage (Konfiguration ablagen)
         this.attachShadow({ mode: 'open' });
         this._shell();
         this.#observer = new IntersectionObserver(entries => {
@@ -134,7 +134,9 @@ class Mediaorganizer extends HTMLElement {
         this._tt = setTimeout(() => { el.className = 'toast'; }, 3500);
     }
 
-    get _ablage() { return this._quelle === 'seiten' ? 'seiten' : 'medien'; }
+    get _ablage() { return this._quelle === 'verlauf' ? 'medien' : this._quelle; }
+    /** Zusätzliche Ablage (z. B. Videos): ohne Verlauf für Dateien, ohne ZIP, Optimieren, Verweise */
+    get _zusatz() { return !['medien', 'seiten', 'verlauf'].includes(this._quelle); }
 
     async _api(method, path, { params = {}, body = null, blob = false, quelle = null } = {}) {
         const base = window.__GRAV_API_SERVER_URL || '';
@@ -211,6 +213,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .kachel img { width: 100%; aspect-ratio: 4/3; object-fit: cover; display: block; background: rgba(127,127,127,.15); }
 .kachel img.svg, td img.svg, .detail img.svg { object-fit: contain; background: #fff; padding: .4rem; }
 .typkachel { width: 100%; aspect-ratio: 4/3; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1.15rem; letter-spacing: .04em; color: var(--leise); background: rgba(127,127,127,.12); }
+.typkachel[data-typ=video] { color: #1d4ed8; background: color-mix(in srgb, #1d4ed8 9%, transparent); }
+.kachel .dauer { position: absolute; bottom: 2.1rem; left: .35rem; font-size: .66rem; padding: .05rem .3rem; border-radius: .25rem; background: rgba(0,0,0,.65); color: #fff; font-variant-numeric: tabular-nums; }
+.detail video.gross { cursor: default; background: #000; max-height: 320px; }
+.tagchip.frei { border-color: #15803d; color: #15803d; font-weight: 600; }
+.hinweis.freitag { margin: .3rem 0; }
 .typkachel[data-typ=pdf] { color: #b91c1c; background: color-mix(in srgb, #b91c1c 9%, transparent); }
 .typkachel.klein { width: 52px; height: 39px; aspect-ratio: auto; font-size: .62rem; border-radius: .25rem; }
 .kachel .cap { padding: .3rem .45rem .35rem; font-size: .72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -474,7 +481,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             ${l.map(v => `<tr class="${v.status === 'rueckgaengig' ? 'status-rueckgaengig' : ''}">
               <td>${this.unixDatum(v.zeit)}</td>
               <td><b>${this.esc(aktion[v.aktion] || v.aktion)}</b><br>${this.esc(v.text)}</td>
-              <td>${v.quelle === 'seiten' ? 'Seiten' : 'Mediathek'}</td>
+              <td>${v.quelle === 'seiten' ? 'Seiten' : this.esc((this._ablagen || []).find(a => a.id === v.quelle)?.titel || 'Mediathek')}</td>
               <td>${this.esc(v.benutzer)}</td>
               <td><details><summary>${v.anzahl} ${v.anzahl === 1 ? 'Datei' : 'Dateien'}${v.groesse ? ' · ' + this.mb(v.groesse) + ' gesichert' : ''}</summary><div class="dateiliste">${v.dateien.map(d => `${this.esc(this._pfadAnzeige(d.datei))} <i>(${d.art})</i>`).join('<br>')}</div></details></td>
               <td>${v.status === 'aktiv' ? `<button class="btn rueck" data-id="${this.esc(v.id)}">Rückgängig</button>` : '<span class="leise">rückgängig gemacht</span>'}</td>
@@ -505,12 +512,33 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
     async _baumLaden() {
         try {
             this.#tree = await this._api('GET', '/baum');
+            // unbekannte oder nicht erlaubte Ablage in der Adresse: der Server zeigt die Mediathek
+            if (this.#tree.quelle && this.#tree.quelle !== this._ablage) this._quelle = this.#tree.quelle;
+            this._tabsZeichnen(this.#tree.ablagen || []);
             this.$('.seitentitel').textContent = this.#tree.name;
             this._konv = this.#tree.konvertierung || null;
             this._wurzelName = this.#tree.name;
             if (!this.#prefs.offen.length) this.#prefs.offen = [''];
             this._baumZeichnen();
         } catch (e) { this.$('.baumliste').innerHTML = `<p class="leer">${this.esc(e.message)}</p>`; }
+    }
+
+    /** Reiter der zusätzlichen Ablagen (vor «Verlauf») */
+    _tabsZeichnen(ablagen) {
+        this._ablagen = ablagen;
+        const tabs = this.$('.seg.tabs');
+        tabs.querySelectorAll('[data-zusatz]').forEach(b => b.remove());
+        const vor = tabs.querySelector('[data-quelle="verlauf"]');
+        for (const a of ablagen) {
+            const b = document.createElement('button');
+            b.dataset.quelle = a.id;
+            b.dataset.zusatz = '1';
+            b.textContent = a.titel;
+            b.title = `${a.titel} (geschützte Ablage)`;
+            b.addEventListener('click', () => { if (a.id !== this._quelle) { this._quelle = a.id; this._ansichtZeigen(true); } });
+            tabs.insertBefore(b, vor);
+        }
+        this.$$('[data-quelle]').forEach(b => b.classList.toggle('an', b.dataset.quelle === this._quelle));
     }
 
     _baumZeichnen() {
@@ -526,7 +554,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             return h;
         };
         const liste = this.$('.baumliste');
-        this.$('.neuordner').hidden = this._quelle !== 'medien';
+        this.$('.neuordner').hidden = this._quelle === 'seiten';
         liste.innerHTML = zeile(this.#tree, 0);
         liste.querySelectorAll('[data-auf]').forEach(el => el.addEventListener('click', ev => {
             ev.stopPropagation();
@@ -617,7 +645,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             inhalt.innerHTML = `<div class="raster">${l.map((i, n) => `
                 <div class="kachel${this.#sel.has(i.path) ? ' sel' : ''}" data-i="${n}" title="${this.esc(i.path)}">
                   ${this._vorschauHtml(i, 360, 1)}
-                  <span class="haken">✓</span>${i.backup ? '<span class="bk">optimiert</span>' : ''}${i.verweise === 0 ? '<span class="vw" title="Kein direkter Verweis in Seiten oder Konfiguration gefunden">kein Verweis</span>' : ''}
+                  <span class="haken">✓</span>${i.typ === 'video' && i.dauer ? `<span class="dauer">${this.dauer(i.dauer)}</span>` : ''}${i.backup ? '<span class="bk">optimiert</span>' : ''}${i.verweise === 0 ? '<span class="vw" title="Kein direkter Verweis in Seiten oder Konfiguration gefunden">kein Verweis</span>' : ''}
                   <div class="cap">${this.esc(i.title || i.file)}<small>${this.esc(['mtime', 'added'].includes(this.#prefs.sort) ? `${this.#prefs.rekursiv && i.ordner !== this._ordner ? `${this.relOrdner(i.ordner)} · ` : ''}${this.unixDatum(this.#prefs.sort === 'added' ? (i.added ?? i.mtime) : i.mtime)}` : this.#prefs.rekursiv && i.ordner !== this._ordner ? this.relOrdner(i.ordner) : (this.exifDatum(i.exif?.datetime) || this.unixDatum(i.mtime)))}</small></div>
                 </div>`).join('')}</div>`;
         } else {
@@ -627,7 +655,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
                   <td>${this._vorschauHtml(i, 120, 1, true)}</td>
                   <td>${this.esc(i.file)}</td><td class="leise">${this.esc(this.relOrdner(i.ordner))}</td>
                   <td>${this.esc(this.exifDatum(i.exif?.datetime))}</td><td class="leise">${this.unixDatum(i.mtime)}</td>
-                  <td class="num">${i.width ? `${i.width} × ${i.height}` : this.esc(i.ext)}</td><td class="num">${this.mb(i.size)}</td>
+                  <td class="num">${i.typ === 'video' && i.dauer ? `${this.dauer(i.dauer)} · ` : ''}${i.width ? `${i.width} × ${i.height}` : this.esc(i.ext)}</td><td class="num">${this.mb(i.size)}</td>
                   <td>${this.esc(i.exif?.kamera || '')}</td><td>${this.esc(i.exif?.artist || '')}</td><td>${this.esc(i.title || '')}</td>
                 </tr>`).join('')}</tbody></table>`;
             inhalt.querySelectorAll('th[data-k]').forEach(th => th.addEventListener('click', () => {
@@ -643,8 +671,9 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             el.addEventListener('click', ev => this._klick(+el.dataset.i, ev));
             el.addEventListener('dblclick', () => this._viewerAuf(+el.dataset.i));
         });
-        inhalt.querySelectorAll('img[data-pfad], img[data-svg]').forEach(img => {
-            const key = img.dataset.svg ? `svg|${img.dataset.svg}` : `${img.dataset.pfad}|${img.dataset.w}|${img.dataset.crop}`;
+        inhalt.querySelectorAll('[data-videobild]').forEach(el => this.#observer.observe(el));
+        inhalt.querySelectorAll('img[data-pfad], img[data-svg], img[data-poster]').forEach(img => {
+            const key = img.dataset.poster ? `poster|${img.dataset.poster}` : img.dataset.svg ? `svg|${img.dataset.svg}` : `${img.dataset.pfad}|${img.dataset.w}|${img.dataset.crop}`;
             if (this.#thumbs.has(key)) img.src = this.#thumbs.get(key);
             else this.#observer.observe(img);
         });
@@ -663,6 +692,12 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
 
     /** Vorschau: Rasterbild (verkleinert), SVG (Datei als Blob) oder Typ-Kachel */
     _vorschauHtml(i, w, crop, klein = false) {
+        if (i.typ === 'video') {
+            return i.poster ? `<img data-poster="${this.esc(i.path)}" alt="">`
+                : `<span class="typkachel${klein ? ' klein' : ''}" data-typ="video"${i._ohneBild ? '' : ` data-videobild="${this.esc(i.path)}"`}>▶ ${this.esc(i.ext || '')}</span>`;
+        }
+        // Ablagen liegen ausserhalb der Grav-Medien: Bilder direkt laden (keine verkleinerten Kopien)
+        if (i.typ === 'bild' && this._zusatz) return i.size <= 8388608 ? `<img data-svg="${this.esc(i.path)}" alt="">` : `<span class="typkachel${klein ? ' klein' : ''}" data-typ="bild">${this.esc(i.ext || '?')}</span>`;
         if (i.typ === 'bild') return `<img data-pfad="${this.esc(i.path)}" data-w="${w}" data-crop="${crop}" alt="">`;
         if (i.typ === 'svg') return `<img class="svg" data-svg="${this.esc(i.path)}" alt="">`;
         return `<span class="typkachel${klein ? ' klein' : ''}" data-typ="${this.esc(i.typ)}">${this.esc(i.ext || '?')}</span>`;
@@ -677,11 +712,16 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
         while (this.#laufend < 3 && this.#queue.length) {
             const img = this.#queue.shift();
             if (!img.isConnected) continue;
+            // Video ohne Standbild: im Browser eines erzeugen (eines nach dem anderen), danach neu zeichnen
+            if (img.dataset.videobild) { this._videoBilder.push(img.dataset.videobild); this._videoBildWeiter(); continue; }
             const svg = img.dataset.svg;
-            const key = svg ? `svg|${svg}` : `${img.dataset.pfad}|${img.dataset.w}|${img.dataset.crop}`;
+            const poster = img.dataset.poster;
+            const key = poster ? `poster|${poster}` : svg ? `svg|${svg}` : `${img.dataset.pfad}|${img.dataset.w}|${img.dataset.crop}`;
             this.#laufend++;
-            // SVG: Datei selbst (geschuetzt) als Blob laden
-            const holen = svg
+            // SVG und Standbilder: Datei selbst (geschuetzt) als Blob laden
+            const holen = poster
+                ? this._api('GET', '/poster', { params: { pfad: poster }, blob: true }).then(b => ({ url: URL.createObjectURL(b) }))
+                : svg
                 ? this._api('GET', '/datei', { params: { pfad: svg }, blob: true }).then(b => ({ url: URL.createObjectURL(b) }))
                 : this._api('GET', '/vorschau', { params: { pfad: img.dataset.pfad, w: img.dataset.w, crop: img.dataset.crop } });
             holen
@@ -689,6 +729,82 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
                 .catch(() => { img.alt = '⚠'; })
                 .finally(() => { this.#laufend--; this._queueWeiter(); });
         }
+    }
+
+    /* ---------- Videos (seit 1.8.0) ---------- */
+
+    _videoBilder = [];
+    _videoBildLaeuft = false;
+    #strom = new Map();
+
+    /** Signierte Links zum Abspielen und Herunterladen (einige Stunden gültig) */
+    async _stromLink(i) {
+        const key = `${this._ablage}|${i.path}`;
+        const da = this.#strom.get(key);
+        if (da && da.bis > Date.now()) return da;
+        const r = await this._api('GET', '/strom', { params: { pfad: i.path } });
+        const base = window.__GRAV_API_SERVER_URL || '';
+        const l = { url: base + r.url, download: base + r.download, bis: Date.now() + 5 * 3600 * 1000 };
+        this.#strom.set(key, l);
+        return l;
+    }
+
+    async _videoBildWeiter() {
+        if (this._videoBildLaeuft || this._ohneVideoBild) return;
+        const pfad = this._videoBilder.shift();
+        if (pfad === undefined) return;
+        const i = this.#items.find(x => x.path === pfad);
+        if (!i || i.poster || i._ohneBild) return this._videoBildWeiter();
+        this._videoBildLaeuft = true;
+        const quelle = this._quelle;
+        try {
+            await this._videoInfo(i);
+            if (quelle === this._quelle) this._mitteZeichnen();
+        } catch (e) {
+            i._ohneBild = true;
+            // ohne Schreibrecht gibt es keine Standbilder: nicht bei jeder Datei neu versuchen
+            if (/permission|berechtig|403/i.test(e.message)) this._ohneVideoBild = true;
+        }
+        this._videoBildLaeuft = false;
+        this._videoBildWeiter();
+    }
+
+    /** Dauer, Bildgrösse und Standbild aus dem Video lesen und beim Server ablegen (dort gibt es meist kein ffmpeg) */
+    async _videoInfo(i, video = null) {
+        const eigen = !video;
+        if (eigen) {
+            video = document.createElement('video');
+            video.muted = true;
+            video.preload = 'metadata';
+            video.src = (await this._stromLink(i)).url;
+            await new Promise((ok, nein) => {
+                video.addEventListener('loadedmetadata', ok, { once: true });
+                video.addEventListener('error', () => nein(new Error('Video nicht lesbar')), { once: true });
+                setTimeout(() => nein(new Error('Zeit abgelaufen')), 25000);
+            });
+            await new Promise((ok, nein) => {
+                video.addEventListener('seeked', ok, { once: true });
+                video.addEventListener('error', () => nein(new Error('Video nicht lesbar')), { once: true });
+                setTimeout(() => nein(new Error('Zeit abgelaufen')), 25000);
+                video.currentTime = Math.min(Math.max(1, video.duration * 0.1), Math.max(0, video.duration - 0.2));
+            });
+        }
+        if (!video.videoWidth) throw new Error('Kein Bild im Video');
+        const c = document.createElement('canvas');
+        c.width = Math.min(640, video.videoWidth);
+        c.height = Math.round(c.width * video.videoHeight / video.videoWidth);
+        c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+        const body = { pfad: i.path, dauer: video.duration, breite: video.videoWidth, hoehe: video.videoHeight, poster: c.toDataURL('image/jpeg', 0.8) };
+        if (eigen) { video.removeAttribute('src'); video.load(); }
+        const e = await this._api('POST', '/video-info', { body });
+        Object.assign(i, { dauer: e.dauer, width: e.width, height: e.height, poster: e.poster });
+        this.#thumbs.delete(`poster|${i.path}`);
+    }
+
+    dauer(s) {
+        s = Math.round(s || 0);
+        const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+        return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(s % 60).padStart(2, '0')}`;
     }
 
     /* ---------- Auswahl ---------- */
@@ -773,8 +889,8 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             const l = this._liste || [];
             const zone = this._hochladenErlaubt() ? `<div class="ablage" tabindex="0" role="button"><strong>⬆ Dateien hochladen</strong><span>Hierher ziehen oder antippen.<br>Sie landen in «${this.esc(this._ordner || this._wurzelName || 'Medien')}».</span></div>` : '';
             d.innerHTML = `<h3>${this.esc(this._wurzelName || 'Medien')}</h3>${zone}<p class="leise">Datei anklicken für Details. Strg/⌘-Klick oder Umschalt-Klick wählt mehrere Dateien für Massenbearbeitung, ZIP oder Optimierung. Doppelklick oder Enter öffnet ein Bild im Vollbild bzw. lädt eine andere Datei herunter.</p>
-                ${this._quelle === 'medien' && this._ordner && !this._istBereich(this._ordner) ? '<div class="knoepfe ordnerknoepfe"><button class="btn ordnerumben">Ordner umbenennen…</button><button class="btn warn ordnerweg">Ordner in den Papierkorb</button></div>' : ''}
-                ${l.length ? `<div class="knoepfe"><button class="btn zipordner">Ordner als ZIP${this.#prefs.rekursiv ? ' (inkl. Unterordner)' : ''}</button></div>` : ''}`;
+                ${this._quelle !== 'seiten' && this._ordner && !this._istBereich(this._ordner) ? '<div class="knoepfe ordnerknoepfe"><button class="btn ordnerumben">Ordner umbenennen…</button><button class="btn warn ordnerweg">Ordner in den Papierkorb</button></div>' : ''}
+                ${l.length && !this._zusatz ? `<div class="knoepfe"><button class="btn zipordner">Ordner als ZIP${this.#prefs.rekursiv ? ' (inkl. Unterordner)' : ''}</button></div>` : ''}`;
             d.querySelector('.ordnerumben')?.addEventListener('click', () => this._ordnerUmbenennen());
             d.querySelector('.ordnerweg')?.addEventListener('click', ev => this._ordnerLoeschen(ev.target));
             d.querySelector('.zipordner')?.addEventListener('click', ev => this._zip(this.#prefs.rekursiv ? null : l.map(i => i.path), ev.target));
@@ -789,7 +905,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             }
             return;
         }
-        if (g.length === 1) return g[0].typ === 'bild' ? this._detailEinzeln(g[0]) : this._detailDatei(g[0]);
+        if (g.length === 1) return g[0].typ === 'bild' && !this._zusatz ? this._detailEinzeln(g[0]) : this._detailDatei(g[0]);
         this._detailMehrere(g);
     }
 
@@ -868,17 +984,41 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
     _detailDatei(i) {
         const d = this.$('.detailinhalt');
         d.innerHTML = `
-            ${i.typ === 'svg' ? '<img class="gross svg" alt="">' : this._vorschauHtml(i, 0, 0)}
+            ${i.typ === 'video' ? '<video class="gross film" controls playsinline preload="none"></video>' : i.typ === 'svg' ? '<img class="gross svg" alt="">' : this._vorschauHtml(i, 0, 0)}
             <h2>${this.esc(i.title || i.file)}</h2>
             <p class="leise" style="margin:0">${this.esc(i.path)}</p>
             <h3>Eigenschaften</h3>
-            <dl><dt>Typ</dt><dd>${this.esc(i.ext)}</dd><dt>Dateigrösse</dt><dd>${this.mb(i.size)}</dd><dt>Geändert</dt><dd>${this.unixDatum(i.mtime)}</dd></dl>
+            <dl><dt>Typ</dt><dd>${this.esc(i.ext)}</dd>${i.typ === 'video' ? `<dt>Dauer</dt><dd class="vdauer">${i.dauer ? this.dauer(i.dauer) : '–'}</dd><dt>Bild</dt><dd class="vbild">${i.width ? `${i.width} × ${i.height}` : '–'}</dd>` : ''}<dt>Dateigrösse</dt><dd>${this.mb(i.size)}</dd><dt>Geändert</dt><dd>${this.unixDatum(i.mtime)}</dd></dl>
             <h3>Mediathek-Texte</h3>
             ${META_FELDER.map(([k, t]) => `<div class="feld einzeln"><label for="f-${k}">${t}</label>${k === 'caption' ? `<textarea id="f-${k}" data-f="${k}">${this.esc(i[k] || '')}</textarea>` : `<input type="text" id="f-${k}" data-f="${k}" value="${this.esc(i[k] || '')}">`}</div>`).join('')}${this._tagFeld(i)}
             <div class="knoepfe"><button class="btn voll speichern" disabled>Speichern</button></div>
             <h3>Aktionen</h3>
-            <div class="knoepfe"><button class="btn dl">Herunterladen</button>${i.typ === 'pdf' || i.typ === 'svg' ? '<button class="btn oeffnen">Im Browser öffnen</button>' : ''}${this._orgKnoepfe()}</div>
-            ${this._verweisAbschnitt()}`;
+            <div class="knoepfe"><button class="btn dl">Herunterladen</button>${i.typ === 'video' ? '<button class="btn standbild" title="Das Bild, das der Player gerade zeigt, als Standbild der Kachel speichern">Dieses Bild als Standbild</button>' : ''}${i.typ === 'pdf' || i.typ === 'svg' ? '<button class="btn oeffnen">Im Browser öffnen</button>' : ''}${this._orgKnoepfe()}</div>
+            ${this._zusatz ? '' : this._verweisAbschnitt()}`;
+        d.querySelectorAll('img[data-svg]:not(.gross)').forEach(img => this._thumbLaden(img));
+        if (i.typ === 'video') {
+            const film = d.querySelector('.film');
+            const posterKey = `poster|${i.path}`;
+            if (i.poster) {
+                if (this.#thumbs.has(posterKey)) film.poster = this.#thumbs.get(posterKey);
+                else this._api('GET', '/poster', { params: { pfad: i.path }, blob: true }).then(b => { const u = URL.createObjectURL(b); this.#thumbs.set(posterKey, u); if (film.isConnected) film.poster = u; }).catch(() => {});
+            }
+            this._stromLink(i).then(l => { if (film.isConnected) film.src = l.url; }).catch(e => this._toast(e.message, true));
+            film.addEventListener('loadedmetadata', () => {
+                d.querySelector('.vdauer').textContent = this.dauer(film.duration);
+                d.querySelector('.vbild').textContent = `${film.videoWidth} × ${film.videoHeight}`;
+            });
+            d.querySelector('.standbild').addEventListener('click', async ev => {
+                ev.target.disabled = true;
+                try {
+                    if (!film.videoWidth) throw new Error('Zuerst das Video starten und an der gewünschten Stelle anhalten.');
+                    await this._videoInfo(i, film);
+                    this._mitteZeichnen();
+                    this._toast('Standbild gespeichert.');
+                } catch (e) { this._toast(e.message, true); }
+                ev.target.disabled = false;
+            });
+        }
         if (i.typ === 'svg') {
             const img = d.querySelector('.gross');
             const key = `svg|${i.path}`;
@@ -934,7 +1074,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             <div class="knoepfe"><button class="btn voll mspeichern" disabled>Bei ${g.length} Dateien speichern</button></div>
             <h3>Aktionen</h3>
             <div class="knoepfe">
-              <button class="btn mzip">Als ZIP herunterladen</button>
+              ${this._zusatz ? '' : '<button class="btn mzip">Als ZIP herunterladen</button>'}
               ${bilder.length ? `<button class="btn mopt">${bilder.length === g.length ? '' : `${bilder.length} Bilder `}Optimieren…</button>` : ''}
               ${g.some(i => this._konvOk(i)) ? `<button class="btn mkonv">${g.filter(i => this._konvOk(i)).length} in ${this._konv.ziel.toUpperCase()} umwandeln</button>` : ''}
               ${this._orgKnoepfe(true)}
@@ -952,7 +1092,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             if (!confirm(`${namen} bei ${g.length} Dateien setzen?`)) return;
             await this._metaSpeichern(g.map(i => i.path), felder, knopf);
         });
-        d.querySelector('.mzip').addEventListener('click', ev => this._zip(g.map(i => i.path), ev.target));
+        d.querySelector('.mzip')?.addEventListener('click', ev => this._zip(g.map(i => i.path), ev.target));
         d.querySelector('.mopt')?.addEventListener('click', () => this._optimierenDialog(bilder));
         d.querySelector('.mkonv')?.addEventListener('click', ev => this._konvertieren(g.filter(i => this._konvOk(i)), ev.target));
         this._orgBinden(d, g);
@@ -976,14 +1116,18 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
     /* ---------- Tags (derselbe Wortschatz wie beim Blog) ---------- */
 
     _tagFeld(i) {
-        if (this._quelle !== 'medien') return '';
+        if (this._quelle === 'seiten') return '';
         return `<div class="feld einzeln"><label for="f-tags">Tags</label><input type="text" id="f-tags" data-f="tags" value="${this.esc((i.tags || []).join(', '))}" placeholder="mit Komma trennen"></div>${this._tagVorschlagHtml('f-tags')}`;
     }
 
     _tagVorschlagHtml(ziel) {
-        const alle = this.#tree?.tags || [];
-        if (!alle.length) return '';
-        return `<details class="tagwahl" data-ziel="${ziel}"><summary>Vorhandene Tags antippen</summary><div>${alle.map(t => `<button type="button" class="tagchip" data-tag="${this.esc(t)}">${this.esc(t)}</button>`).join('')}</div></details>`;
+        const frei = this.#tree?.tag_oeffentlich || '';
+        const alle = (this.#tree?.tags || []).filter(t => t.toLowerCase() !== frei);
+        // Freigabe-Tag (Konfiguration tag_oeffentlich): erst damit erscheint ein Bild über seine Tags auf der Website
+        const freigabe = frei ? `<p class="hinweis freitag">Auf der Website erscheint ein Bild über seine Tags nur, wenn es zusätzlich das Tag <button type="button" class="tagchip frei" data-tag="${this.esc(frei)}">${this.esc(frei)}</button> trägt.</p>` : '';
+        if (!alle.length && !frei) return '';
+        if (!alle.length) return `<div class="tagwahl offen" data-ziel="${ziel}">${freigabe}</div>`;
+        return `<div class="tagwahl offen" data-ziel="${ziel}">${freigabe}</div><details class="tagwahl" data-ziel="${ziel}"><summary>Vorhandene Tags antippen</summary><div>${alle.map(t => `<button type="button" class="tagchip" data-tag="${this.esc(t)}">${this.esc(t)}</button>`).join('')}</div></details>`;
     }
 
     /** Antippen fügt den Tag ans Feld an bzw. nimmt ihn wieder weg */
@@ -1022,6 +1166,17 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
 
     async _herunterladen(i, knopf) {
         knopf.disabled = true;
+        if (i.typ === 'video') {
+            // Videos sind zu gross für den Speicher des Browsers: direkt über den signierten Link laden
+            try {
+                const a = document.createElement('a');
+                a.href = (await this._stromLink(i)).download;
+                a.download = i.file;
+                a.click();
+            } catch (e) { this._toast(`Download fehlgeschlagen: ${e.message}`, true); }
+            knopf.disabled = false;
+            return;
+        }
         try { this._speichernAls(await this._api('GET', '/datei', { params: { pfad: i.path }, blob: true }), i.file); }
         catch (e) { this._toast(`Download fehlgeschlagen: ${e.message}`, true); }
         knopf.disabled = false;
@@ -1091,7 +1246,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
     _orgKnoepfe(mehrere = false) {
         return `${mehrere ? '' : '<button class="btn umben">Umbenennen…</button>'}
             ${this._quelle === 'seiten' ? '<button class="btn kopie">In Mediathek kopieren…</button>' : ''}
-            ${this._quelle === 'medien' ? `<span class="schieben"><select class="schiebziel" title="Zielordner"><option value="" disabled selected>Verschieben nach…</option>${this._ordnerOptionen()}</select><button class="btn schieb">Verschieben</button></span>` : ''}
+            ${this._quelle !== 'seiten' ? `<span class="schieben"><select class="schiebziel" title="Zielordner"><option value="" disabled selected>Verschieben nach…</option>${this._ordnerOptionen()}</select><button class="btn schieb">Verschieben</button></span>` : ''}
             <button class="btn warn papier">In den Papierkorb</button>`;
     }
 
@@ -1410,7 +1565,8 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
     _viewerAuf(n) {
         if (n < 0 || !this._liste?.[n]) return;
         const ziel = this._liste[n];
-        if (ziel.typ !== 'bild') { this._herunterladen(ziel, this.$('.detail .dl') || document.createElement('button')); return; }
+        if (ziel.typ === 'video') { this.$('.detail .film')?.play().catch(() => {}); return; }
+        if (ziel.typ !== 'bild' || this._zusatz) { this._herunterladen(ziel, this.$('.detail .dl') || document.createElement('button')); return; }
         if (!this.#viewer) {
             const v = document.createElement('div');
             v.className = 'viewer';

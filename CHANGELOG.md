@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.8.0 – 2026-12-15
+
+- **Videos** (MP4, M4V, WebM, MOV) in allen Ablagen: Kachel mit Standbild und Dauer, Player im
+  Detailbereich, Herunterladen ohne Umweg über den Speicher des Browsers. Abgespielt und geladen
+  wird über einen signierten Link (`/mediaorganizer-strom`, sechs Stunden gültig, mit Vorspulen).
+  Standbild, Dauer und Bildgrösse liest der Browser beim ersten Anzeigen aus dem Video und legt
+  sie als `<datei>.poster.jpg` und in der `.meta.yaml` ab (der Server braucht kein ffmpeg);
+  «Dieses Bild als Standbild» nimmt die Stelle, an der der Player steht.
+- **Zusätzliche Ablagen** (`ablagen` in der Konfiguration) als eigene Reiter, z. B. ein geschützter
+  Ordner für Videos ausserhalb der Mediathek, je Ablage mit eigenem Recht. Ordner, Texte und Tags
+  wie in der Mediathek; Umbenennen und Verschieben ohne Verlauf, der Papierkorb ist der Ordner
+  `_papierkorb` der Ablage (nach `verlauf.tage` Tagen geleert). Ablagen erscheinen nie auf der Website.
+- **Freigabe-Tag** (`tag_oeffentlich`): ist es gesetzt, liefert `mo_bilder` nur Bilder, die
+  zusätzlich dieses Tag tragen.
+
 ## 1.7.0 – 2026-12-13
 
 - **Tags für Dateien der Mediathek** (Feld `tags` in der `.meta.yaml`), mit demselben

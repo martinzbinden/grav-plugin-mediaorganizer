@@ -7,6 +7,15 @@ prioritaet: 5
 ausblenden: []
 # Praefix fuer ZIP-Dateinamen - leer = Hostname der Website
 zip_praefix: ''
+# Freigabe-Tag: ist es gesetzt (z. B. public), liefert mo_bilder('tag') nur Bilder, die zusaetzlich dieses Tag
+# tragen. Eine Marke der Redaktion, kein Zugriffsschutz: Dateien der Mediathek bleiben ueber ihre Adresse abrufbar.
+tag_oeffentlich: ''
+# Zusaetzliche Ablagen als eigene Reiter (seit 1.8.0), z. B. ein geschuetzter Ordner fuer Videos ausserhalb der
+# Mediathek. Sie erscheinen nie auf der Website (kein mo_bilder, keine Downloadseite); das Plugin sperrt den Ordner
+# per .htaccess. Je Ablage: id (Kleinbuchstaben), titel, pfad (Stream oder Ordner relativ zum Grav-Ordner) und
+# recht (zusaetzlich zu api.media.read/write noetig, leer = keines):
+#   - { id: videos, titel: 'Videos', pfad: 'user://data/videos', recht: '' }
+ablagen: []
 # Bilder beim Hochladen in die Mediathek (Admin) bzw. beim Oeffnen eines
 # Ordners in ein Standardformat umwandeln (EXIF bleibt erhalten)
 konvertierung:

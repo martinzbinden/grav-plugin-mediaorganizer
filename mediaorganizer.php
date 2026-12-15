@@ -37,7 +37,12 @@ class MediaorganizerPlugin extends Plugin
     /** Rasterbilder (Vorschau ueber Grav, EXIF, Optimieren) */
     public const BILD = '/\.(webp|jpe?g|png|gif|avif)$/i';
     /** Dateien, die nie gelistet oder ausgeliefert werden */
-    private const VERBORGEN = '/(^\.|\.meta\.yaml$|^media_order\.yaml$)/i';
+    private const VERBORGEN = '/(^\.|\.meta\.yaml$|^media_order\.yaml$|\.poster\.jpg$)/i';
+    /** Videos: Abspielen und Herunterladen ueber einen signierten Link, Standbild <datei>.poster.jpg (seit 1.8.0) */
+    public const VIDEO = '/\.(mp4|m4v|webm|mov)$/i';
+    private const VIDEO_MIME = ['mp4' => 'video/mp4', 'm4v' => 'video/mp4', 'webm' => 'video/webm', 'mov' => 'video/quicktime'];
+    private const STROM_PFAD = '/mediaorganizer-strom';
+    private const STROM_STUNDEN = 6;
     /** Seitenmedien: nur diese Dateitypen (keine Seiten, Vorlagen, Skripte) */
     public const SEITEN_MEDIEN = '/\.(jpe?g|png|webp|gif|avif|svg|pdf|docx?|xlsx?|pptx?|odt|ods|odp|csv|zip|mp3|m4a|wav|ogg|mp4|webm|mov)$/i';
     public const QUELLEN = ['medien' => 'user://media', 'seiten' => 'user://pages'];
@@ -133,6 +138,7 @@ class MediaorganizerPlugin extends Plugin
 
     public function onPluginsInitialized(): void
     {
+        $this->stromAusliefern();
         $ms = $this->medienseite();
         if (!$ms) {
             return;
@@ -179,7 +185,7 @@ class MediaorganizerPlugin extends Plugin
     /** Ordnernamen, die im Baum und in Listen fehlen (z.B. Sicherungen) */
     public function ausgeblendet(string $name): bool
     {
-        return $name === '_original' || in_array($name, (array) $this->cfg('ausblenden', []), true);
+        return $name === '_original' || $name === '_papierkorb' || in_array($name, (array) $this->cfg('ausblenden', []), true);
     }
 
     /** Praefix fuer ZIP-Dateinamen, Standard: Hostname ohne www und Punkte */
@@ -329,10 +335,15 @@ class MediaorganizerPlugin extends Plugin
 
     public function verlaufBasis(): string
     {
-        \Grav\Plugin\Mediaorganizer\Journal::wurzeln([
+        $wurzeln = [
             'user' => (string) $this->grav['locator']->findResource('user://', true),
             'medien' => $this->root('medien'),
-        ]);
+        ];
+        // Ablagen ausserhalb von user/ brauchen eine eigene Wurzel (nur fuer die kleinen .meta.yaml, siehe ApiController)
+        foreach (array_keys($this->ablagen()) as $id) {
+            $wurzeln['abl' . preg_replace('/[^a-z]/', '', $id)] = $this->root($id);
+        }
+        \Grav\Plugin\Mediaorganizer\Journal::wurzeln($wurzeln);
         $data = (string) $this->grav['locator']->findResource('user://data', true, true);
 
         return \Grav\Plugin\Mediaorganizer\Journal::verzeichnis($data . '/mediaorganizer/verlauf');
@@ -367,12 +378,177 @@ class MediaorganizerPlugin extends Plugin
 
     public static function quelle(?string $q): string
     {
-        return $q === 'seiten' ? 'seiten' : 'medien';
+        if ($q === 'seiten') {
+            return 'seiten';
+        }
+
+        return ($q !== null && self::$instance && self::$instance->istAblage($q)) ? $q : 'medien';
     }
 
     public function root(string $quelle = 'medien'): string
     {
-        return (string) realpath((string) $this->grav['locator']->findResource(self::QUELLEN[self::quelle($quelle)], true));
+        $q = self::quelle($quelle);
+        if ($this->istAblage($q)) {
+            return $this->ablageRoot($q);
+        }
+
+        return (string) realpath((string) $this->grav['locator']->findResource(self::QUELLEN[$q], true));
+    }
+
+    /* ---------------- Zusaetzliche Ablagen (seit 1.8.0) ---------------- */
+
+    private ?array $ablagen = null;
+    private array $ablageRoots = [];
+
+    /**
+     * Zusaetzliche Ablagen als eigene Reiter, z. B. ein geschuetzter Ordner fuer Videos ausserhalb der Mediathek:
+     * id => ['titel', 'pfad', 'recht']. Sie erscheinen nie auf der Website (kein mo_bilder, keine Downloadseite).
+     */
+    public function ablagen(): array
+    {
+        if ($this->ablagen !== null) {
+            return $this->ablagen;
+        }
+        $r = [];
+        foreach ((array) $this->cfg('ablagen', []) as $a) {
+            $id = is_array($a) ? (string) ($a['id'] ?? '') : '';
+            $pfad = is_array($a) ? trim((string) ($a['pfad'] ?? '')) : '';
+            if ($pfad === '' || !preg_match('/^[a-z][a-z0-9-]{1,30}$/', $id) || in_array($id, ['medien', 'seiten', 'verlauf'], true)) {
+                continue;
+            }
+            $r[$id] = ['titel' => trim((string) ($a['titel'] ?? '')) ?: ucfirst($id), 'pfad' => $pfad, 'recht' => trim((string) ($a['recht'] ?? ''))];
+        }
+
+        return $this->ablagen = $r;
+    }
+
+    public function istAblage(string $quelle): bool
+    {
+        return isset($this->ablagen()[$quelle]);
+    }
+
+    /** Ordner einer Ablage (wird angelegt und gegen direkten Abruf gesperrt); '' wenn der Pfad nicht taugt */
+    private function ablageRoot(string $id): string
+    {
+        if (isset($this->ablageRoots[$id])) {
+            return $this->ablageRoots[$id];
+        }
+        $pfad = $this->ablagen()[$id]['pfad'];
+        $abs = str_contains($pfad, '://')
+            ? (string) $this->grav['locator']->findResource($pfad, true, true)
+            : ($pfad[0] === '/' ? $pfad : GRAV_ROOT . '/' . $pfad);
+        if ($abs !== '' && !is_dir($abs)) {
+            @mkdir($abs, 0755, true);
+        }
+        $abs = (string) realpath($abs);
+        // Nie die Website selbst, Konten, Konfiguration, Seiten oder die Mediathek als Ablage
+        $user = (string) realpath(GRAV_ROOT . '/user');
+        $tabu = [(string) realpath(GRAV_ROOT), $user, "$user/accounts", "$user/config", "$user/pages", "$user/plugins", "$user/themes", "$user/data",
+            (string) realpath((string) $this->grav['locator']->findResource('user://media', true))];
+        foreach (["$user/accounts", "$user/config", "$user/plugins", "$user/themes", GRAV_ROOT . '/system', GRAV_ROOT . '/vendor'] as $innen) {
+            if ($abs !== '' && str_starts_with($abs . '/', rtrim($innen, '/') . '/')) {
+                $abs = '';
+            }
+        }
+        if ($abs === '' || in_array($abs, $tabu, true)) {
+            $this->grav['log']->warning("Media Organizer: Ablage «{$id}» hat keinen brauchbaren Pfad ({$pfad}).");
+
+            return $this->ablageRoots[$id] = '';
+        }
+        if (!is_file("$abs/.htaccess")) {
+            @file_put_contents("$abs/.htaccess", "# Media Organizer: Ablage nur ueber das Plugin (Anmeldung)\nRequire all denied\n");
+        }
+
+        return $this->ablageRoots[$id] = $abs;
+    }
+
+    /* ---------------- Videos: signierter Link (seit 1.8.0) ---------------- */
+
+    private function stromSignatur(string $quelle, string $rel, int $ablauf): string
+    {
+        return $ablauf . '.' . substr(hash_hmac('sha256', "mediaorganizer|$quelle|$rel|$ablauf", \Grav\Common\Security::getNonceKey()), 0, 40);
+    }
+
+    /** Link zum Abspielen (Range) oder Herunterladen eines Videos; gilt einige Stunden, ohne Anmeldung nicht zu erraten */
+    public function stromLink(string $quelle, string $rel, bool $download = false): string
+    {
+        $q = ['q' => $quelle, 'p' => $rel, 's' => $this->stromSignatur($quelle, $rel, time() + self::STROM_STUNDEN * 3600)] + ($download ? ['d' => 1] : []);
+
+        return rtrim((string) $this->grav['uri']->rootUrl(false), '/') . self::STROM_PFAD . '?' . http_build_query($q);
+    }
+
+    /** /mediaorganizer-strom?q=<quelle>&p=<pfad>&s=<signatur>[&d=1] – nur Videos, nur mit gueltiger Signatur */
+    private function stromAusliefern(): void
+    {
+        if ('/' . trim((string) $this->grav['uri']->path(), '/') !== self::STROM_PFAD) {
+            return;
+        }
+        $q = (string) ($_GET['q'] ?? '');
+        $rel = (string) ($_GET['p'] ?? '');
+        $sig = (string) ($_GET['s'] ?? '');
+        $ablauf = (int) explode('.', $sig)[0];
+        $abs = (self::quelle($q) === $q && $ablauf >= time() && hash_equals($this->stromSignatur($q, $rel, $ablauf), $sig)) ? $this->datei($rel, $q) : null;
+        header('X-Robots-Tag: noindex, nofollow, noarchive');
+        header('Referrer-Policy: no-referrer');
+        if (!$abs || !preg_match(self::VIDEO, $abs)) {
+            http_response_code(403);
+            header('Content-Type: text/plain; charset=utf-8');
+            header('Cache-Control: no-store');
+            exit('Link abgelaufen. Bitte das Medienarchiv neu laden.');
+        }
+        $typ = self::VIDEO_MIME[strtolower(pathinfo($abs, PATHINFO_EXTENSION))] ?? 'application/octet-stream';
+        $this->streamen($abs, $typ, empty($_GET['d']) ? '' : (string) preg_replace('/[^A-Za-z0-9._ -]+/', '_', basename($abs)));
+    }
+
+    /** Datei mit Range ausliefern (Vorspulen im Player, fortsetzbare Downloads) */
+    private function streamen(string $pfad, string $typ, string $download = ''): never
+    {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        @set_time_limit(0);
+        $groesse = filesize($pfad);
+        $start = 0;
+        $ende = $groesse - 1;
+        header('Content-Type: ' . $typ);
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: private, max-age=3600');
+        header('Accept-Ranges: bytes');
+        $etag = '"' . dechex($groesse) . '-' . dechex((int) filemtime($pfad)) . '"';
+        header('ETag: ' . $etag);
+        if ($download !== '') {
+            header('Content-Disposition: attachment; filename="' . $download . '"');
+        }
+        $range = trim((string) ($_SERVER['HTTP_RANGE'] ?? ''));
+        if ($range !== '' && ($_SERVER['HTTP_IF_RANGE'] ?? $etag) === $etag && preg_match('/^bytes=(\d*)-(\d*)$/', $range, $r) && ($r[1] !== '' || $r[2] !== '')) {
+            $start = $r[1] === '' ? max(0, $groesse - (int) $r[2]) : (int) $r[1];
+            $ende = ($r[1] !== '' && $r[2] !== '') ? min((int) $r[2], $groesse - 1) : $ende;
+            if ($start > $ende || $start >= $groesse) {
+                http_response_code(416);
+                header("Content-Range: bytes */$groesse");
+                exit;
+            }
+            http_response_code(206);
+            header("Content-Range: bytes $start-$ende/$groesse");
+        }
+        header('Content-Length: ' . ($ende - $start + 1));
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'HEAD') {
+            exit;
+        }
+        $f = fopen($pfad, 'rb');
+        fseek($f, $start);
+        $rest = $ende - $start + 1;
+        while ($rest > 0 && !feof($f) && !connection_aborted()) {
+            $teil = (string) fread($f, min(1048576, $rest));
+            echo $teil;
+            $rest -= strlen($teil);
+            flush();
+        }
+        fclose($f);
+        exit;
     }
 
     /** Absoluter, gepruefter Pfad in der Ablage (null bei ungueltigem Pfad). */
@@ -405,11 +581,14 @@ class MediaorganizerPlugin extends Plugin
         return ($abs && is_file($abs) && $this->istSichtbar(basename($abs), $quelle)) ? $abs : null;
     }
 
-    /** Typ fuer die Anzeige: bild, svg, pdf oder datei */
+    /** Typ fuer die Anzeige: bild, video, svg, pdf oder datei */
     public static function typ(string $name): string
     {
         if (preg_match(self::BILD, $name)) {
             return 'bild';
+        }
+        if (preg_match(self::VIDEO, $name)) {
+            return 'video';
         }
         $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
 
@@ -420,8 +599,8 @@ class MediaorganizerPlugin extends Plugin
     public function medium(string $rel, string $quelle = 'medien')
     {
         $rel = trim($rel, '/');
-        if (!$this->datei($rel, $quelle) || !preg_match(self::BILD, $rel)) {
-            return null;
+        if (!isset(self::QUELLEN[self::quelle($quelle)]) || !$this->datei($rel, $quelle) || !preg_match(self::BILD, $rel)) {
+            return null;   // Ablagen liegen ausserhalb der Grav-Medien: keine verkleinerten Kopien
         }
         $medium = GlobalMedia::getInstance()[self::QUELLEN[self::quelle($quelle)] . '/' . $rel] ?? null;
 
@@ -483,6 +662,9 @@ class MediaorganizerPlugin extends Plugin
         $routes->get('/mediaorganizer/vorschau', [$c, 'vorschau']);
         $routes->get('/mediaorganizer/exif', [$c, 'exif']);
         $routes->get('/mediaorganizer/datei', [$c, 'datei']);
+        $routes->get('/mediaorganizer/strom', [$c, 'strom']);
+        $routes->get('/mediaorganizer/poster', [$c, 'poster']);
+        $routes->post('/mediaorganizer/video-info', [$c, 'videoInfo']);
         $routes->get('/mediaorganizer/zip', [$c, 'zip']);
         $routes->post('/mediaorganizer/zip', [$c, 'zip']);
         $routes->post('/mediaorganizer/meta', [$c, 'meta']);
@@ -511,8 +693,17 @@ class MediaorganizerPlugin extends Plugin
         ));
     }
 
+    /**
+     * Freigabe-Tag (tag_oeffentlich, seit 1.8.0): ist es gesetzt, zeigt mo_bilder nur Dateien, die es zusaetzlich tragen.
+     * Eine Marke der Redaktion, kein Zugriffsschutz - Dateien der Mediathek bleiben ueber ihre Adresse abrufbar.
+     */
+    public function oeffentlichTag(): string
+    {
+        return mb_strtolower(trim((string) $this->cfg('tag_oeffentlich', '')));
+    }
+
     /** Tags fuer die Vorschlaege: die der Seiten (Taxonomie tag) und die der Mediathek, alphabetisch */
-    public function tagVorschlaege(): array
+    public function tagVorschlaege(string $quelle = 'medien'): array
     {
         $alle = [];
         try {
@@ -526,7 +717,7 @@ class MediaorganizerPlugin extends Plugin
         } catch (\Throwable $e) {
             $this->grav['log']->warning('Media Organizer: Tags der Seiten nicht lesbar: ' . $e->getMessage());
         }
-        foreach (\Grav\Plugin\Mediaorganizer\Tags::dateien($this) as $d) {
+        foreach (\Grav\Plugin\Mediaorganizer\Tags::dateien($this, $quelle) as $d) {
             foreach ($d['tags'] as $t) {
                 $alle[mb_strtolower($t)] ??= $t;
             }

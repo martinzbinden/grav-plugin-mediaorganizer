@@ -40,9 +40,9 @@ class Tags
     }
 
     /** Alle Mediathek-Dateien mit Tags: [absoluter Pfad der Datei => ['tags' => [...], 'meta' => [...]]] */
-    public static function dateien(MediaorganizerPlugin $plugin): array
+    public static function dateien(MediaorganizerPlugin $plugin, string $quelle = 'medien'): array
     {
-        $root = $plugin->root('medien');
+        $root = $plugin->root($quelle);
         if ($root === '' || !is_dir($root)) {
             return [];
         }
@@ -86,10 +86,13 @@ class Tags
             return [];
         }
         $root = $plugin->root('medien');
+        $frei = $plugin->oeffentlichTag();
         $treffer = [];
         foreach (self::dateien($plugin) as $datei => $e) {
+            $tags = array_map('mb_strtolower', $e['tags']);
             if (!preg_match(MediaorganizerPlugin::BILD, $datei)
-                || !array_intersect($gesucht, array_map('mb_strtolower', $e['tags']))
+                || !array_intersect($gesucht, $tags)
+                || ($frei !== '' && !in_array($frei, $tags, true))
                 || $plugin->bereichZugang(substr($datei, strlen($root) + 1)) === 'gesperrt') {
                 continue;
             }

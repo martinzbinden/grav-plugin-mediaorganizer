@@ -23,6 +23,8 @@ use Symfony\Component\Yaml\Yaml;
  * «seiten» = Dateien in den Seitenordnern user://pages (nur Medientypen).
  * Rechte: Lesen api.media.read (Seiten zusaetzlich api.pages.read), Aendern
  * api.media.write (Seiten zusaetzlich api.pages.write).
+ * Dazu die Ablagen aus der Konfiguration (seit 1.8.0, z. B. Videos): eigenes Recht je Ablage, ohne Verlauf fuer die
+ * Dateien selbst (zu gross zum Kopieren) - Umbenennen und Verschieben direkt, Papierkorb = Ordner _papierkorb der Ablage.
  *
  * Jede Aenderung laeuft als Vorgang im Verlauf (classes/Journal.php): die
  * betroffenen Dateien und angepassten Seiten werden vorher gesichert und lassen
@@ -56,9 +58,77 @@ class ApiController extends AbstractApiController
         if ($this->q === 'seiten') {
             $this->requirePermission($request, $schreiben ? 'api.pages.write' : 'api.pages.read');
         }
+        if ($this->ablage()) {
+            $recht = $this->plugin()->ablagen()[$this->q]['recht'];
+            if ($recht !== '') {
+                $this->requirePermission($request, $recht);
+            }
+            if ($this->root() === '') {
+                throw new NotFoundException('Diese Ablage ist nicht eingerichtet.');
+            }
+            if ($schreiben) {
+                $this->papierkorbLeeren();
+            }
+        }
         try {
             $this->benutzer = (string) ($this->getUser($request)->username ?? 'Admin');
         } catch (\Throwable) {
+        }
+    }
+
+    /** Zusaetzliche Ablage (Konfiguration ablagen), nicht Mediathek oder Seitenmedien */
+    private function ablage(): bool
+    {
+        return $this->plugin()->istAblage($this->q);
+    }
+
+    private function nichtInAblage(): void
+    {
+        if ($this->ablage()) {
+            throw new ValidationException('Das geht in dieser Ablage nicht.');
+        }
+    }
+
+    /** Datei samt Texten (.meta.yaml) und Standbild (.poster.jpg) verschieben oder umbenennen, ohne Verlauf */
+    private function verschiebeMitBeilagen(string $abs, string $ziel): void
+    {
+        if (file_exists($ziel) || !rename($abs, $ziel)) {
+            throw new \RuntimeException('gibt es am Ziel schon oder liess sich nicht verschieben');
+        }
+        foreach (['.meta.yaml', '.poster.jpg'] as $b) {
+            if (is_file($abs . $b)) {
+                @rename($abs . $b, $ziel . $b);
+            }
+        }
+    }
+
+    /** Papierkorb einer Ablage: <ablage>/_papierkorb/<zeit>/<pfad>; wird nach verlauf.tage Tagen geleert */
+    private function inPapierkorb(string $abs, string $stempel): void
+    {
+        $ziel = $this->root() . '/_papierkorb/' . $stempel . '/' . $this->rel($abs);
+        if (!is_dir(dirname($ziel)) && !mkdir(dirname($ziel), 0755, true)) {
+            throw new \RuntimeException('Papierkorb nicht beschreibbar');
+        }
+        if (!is_dir($abs)) {
+            $this->verschiebeMitBeilagen($abs, $ziel);
+        } elseif (file_exists($ziel) || !rename($abs, $ziel)) {
+            throw new \RuntimeException('liess sich nicht verschieben');
+        }
+    }
+
+    private function papierkorbLeeren(): void
+    {
+        $dir = $this->root() . '/_papierkorb';
+        $tage = max(1, (int) $this->plugin()->cfg('verlauf.tage', 60));
+        foreach (is_dir($dir) ? (scandir($dir) ?: []) : [] as $s) {
+            if (!preg_match('/^\d{8}-\d{6}/', $s) || filemtime("$dir/$s") > time() - $tage * 86400) {
+                continue;
+            }
+            $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator("$dir/$s", \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
+            foreach ($it as $f) {
+                $f->isDir() && !$f->isLink() ? @rmdir($f->getPathname()) : @unlink($f->getPathname());
+            }
+            @rmdir("$dir/$s");
         }
     }
 
@@ -148,7 +218,7 @@ class ApiController extends AbstractApiController
             if ($this->q === 'seiten') {
                 $kinder = array_values(array_filter($kinder, fn ($k) => $k['total'] > 0));
             }
-            $name = $rel === '' ? ($this->q === 'seiten' ? 'Seiten' : $this->plugin()->titel()) : basename($rel);
+            $name = $rel === '' ? ($this->q === 'seiten' ? 'Seiten' : ($this->ablage() ? $this->plugin()->ablagen()[$this->q]['titel'] : $this->plugin()->titel())) : basename($rel);
             $titel = ($this->q === 'seiten' && $rel !== '') ? $this->seitentitel($abs) : null;
 
             $knoten = ['name' => $titel ?: $name, 'ordner' => basename($rel), 'path' => $rel, 'direkt' => $direkt,
@@ -165,7 +235,17 @@ class ApiController extends AbstractApiController
         $baum['quelle'] = $this->q;
         $baum['konvertierung'] = $this->plugin()->konvertierungInfo();
         $baum['hochladen'] = $this->plugin()->hochladenInfo();
-        $baum['tags'] = $this->q === 'medien' ? $this->plugin()->tagVorschlaege() : [];
+        $baum['tags'] = $this->q === 'seiten' ? [] : $this->plugin()->tagVorschlaege($this->q);
+        $baum['tag_oeffentlich'] = $this->q === 'medien' ? $this->plugin()->oeffentlichTag() : '';
+        // Reiter der zusaetzlichen Ablagen, soweit die Person sie sehen darf
+        $baum['ablagen'] = [];
+        $user = $this->getUser($request);
+        foreach ($this->plugin()->ablagen() as $id => $a) {
+            if ($a['recht'] === '' || $this->isSuperAdmin($user) || $this->hasPermission($user, $a['recht'])) {
+                $baum['ablagen'][] = ['id' => $id, 'titel' => $a['titel']];
+            }
+        }
+        $baum['ablage'] = $this->ablage();
 
         return ApiResponse::create($baum);
     }
@@ -216,7 +296,11 @@ class ApiController extends AbstractApiController
         $exif = $typ === 'bild' ? Exif::zusammenfassung(Exif::zerlegen(Exif::tiffAusDatei($f))) : (object) [];
         $rel = $this->rel($f);
         $backup = dirname($f) . '/_original/' . basename($f);
-        $verweise = $mitVerweisen ? $this->plugin()->verweise()->anzahl($this->q, $rel) : null;
+        $verweise = ($mitVerweisen && !$this->ablage()) ? $this->plugin()->verweise()->anzahl($this->q, $rel) : null;
+        $video = $typ === 'video' ? (array) ($meta['video'] ?? []) : [];
+        if ($video) {
+            $info = [(int) ($video['breite'] ?? 0), (int) ($video['hoehe'] ?? 0)];
+        }
 
         return [
             'path' => $rel, 'ordner' => dirname($rel) === '.' ? '' : dirname($rel), 'file' => basename($f), 'typ' => $typ,
@@ -226,6 +310,7 @@ class ApiController extends AbstractApiController
             'title' => $meta['title'] ?? null, 'alt' => $meta['alt'] ?? null, 'caption' => $meta['caption'] ?? null,
             'exif' => $exif, 'backup' => is_file($backup), 'backupSize' => is_file($backup) ? filesize($backup) : null,
             'verweise' => $verweise, 'quelle' => $this->q,
+            'dauer' => isset($video['dauer']) ? (float) $video['dauer'] : null, 'poster' => $typ === 'video' && is_file("$f.poster.jpg"),
         ];
     }
 
@@ -273,10 +358,73 @@ class ApiController extends AbstractApiController
         return $this->stream($abs, basename($abs), $mime);
     }
 
+    /** Gepruefter Pfad eines Videos */
+    private function video(string $rel): string
+    {
+        $abs = $this->dateiPfad($rel);
+        if (!preg_match(MediaorganizerPlugin::VIDEO, $abs)) {
+            throw new ValidationException("Kein Video: $rel");
+        }
+
+        return $abs;
+    }
+
+    /** GET …/strom?pfad=… — signierte Links zum Abspielen und Herunterladen eines Videos (einige Stunden gueltig) */
+    public function strom(ServerRequestInterface $request): ResponseInterface
+    {
+        $this->start($request, false);
+        $rel = $this->rel($this->video((string) ($request->getQueryParams()['pfad'] ?? '')));
+
+        return ApiResponse::create(['url' => $this->plugin()->stromLink($this->q, $rel), 'download' => $this->plugin()->stromLink($this->q, $rel, true)]);
+    }
+
+    /** GET …/poster?pfad=… — Standbild eines Videos (<datei>.poster.jpg) */
+    public function poster(ServerRequestInterface $request): ResponseInterface
+    {
+        $this->start($request, false);
+        $bild = $this->video((string) ($request->getQueryParams()['pfad'] ?? '')) . '.poster.jpg';
+        if (!is_file($bild)) {
+            throw new NotFoundException('Kein Standbild.');
+        }
+
+        return new Response(200, ['Content-Type' => 'image/jpeg', 'Content-Length' => (string) filesize($bild),
+            'Cache-Control' => 'private, max-age=3600', 'X-Content-Type-Options' => 'nosniff'], Stream::create(fopen($bild, 'rb')));
+    }
+
+    /**
+     * POST …/video-info {pfad, dauer, breite, hoehe, poster} — Dauer, Bildgroesse und Standbild, die der Browser aus dem Video
+     * gelesen hat (auf dem Server gibt es meist kein ffmpeg). poster = data:image/jpeg;base64,… (hoechstens 400 KB, 1280 px).
+     */
+    public function videoInfo(ServerRequestInterface $request): ResponseInterface
+    {
+        $this->start($request, true);
+        $body = $this->getRequestBody($request);
+        $abs = $this->video((string) ($body['pfad'] ?? ''));
+        $dauer = (float) ($body['dauer'] ?? 0);
+        $meta = $this->sidecar($abs);
+        if ($dauer > 0 && $dauer < 86400) {
+            $meta['video'] = ['dauer' => round($dauer, 2), 'breite' => max(0, min(16384, (int) ($body['breite'] ?? 0))), 'hoehe' => max(0, min(16384, (int) ($body['hoehe'] ?? 0)))];
+            $this->schreibeSidecar($abs, $meta);
+        }
+        $poster = (string) ($body['poster'] ?? '');
+        if (str_starts_with($poster, 'data:image/jpeg;base64,')) {
+            $roh = (string) base64_decode(substr($poster, 23), true);
+            $g = strlen($roh) > 100 && strlen($roh) <= 409600 ? @getimagesizefromstring($roh) : false;
+            if (!$g || $g[2] !== IMAGETYPE_JPEG || $g[0] > 1280 || $g[1] > 1280) {
+                throw new ValidationException('Standbild nicht brauchbar (JPEG bis 1280 px und 400 KB).');
+            }
+            file_put_contents("$abs.poster.jpg", $roh);
+            @chmod("$abs.poster.jpg", 0644);
+        }
+
+        return ApiResponse::create($this->eintrag($abs));
+    }
+
     /** GET …/zip?ordner=… (ganzer Ordner) oder POST …/zip {pfade: […]} (Auswahl) */
     public function zip(ServerRequestInterface $request): ResponseInterface
     {
         $this->start($request, false);
+        $this->nichtInAblage();
         if ($request->getMethod() === 'POST') {
             $dateien = array_map(fn ($p) => $this->dateiPfad($p), $this->pfade($request));
             $tmp = $this->plugin()->zipAus($dateien, $this->root());
@@ -312,7 +460,7 @@ class ApiController extends AbstractApiController
         $exifFelder = array_intersect_key($felder, Exif::EDITIERBAR);
         $metaFelder = array_intersect_key($felder, array_flip(self::META_FELDER));
         // Tags: Liste in der .meta.yaml; bei mehreren Dateien auf Wunsch zu den vorhandenen hinzufuegen
-        $tags = array_key_exists('tags', $felder) ? Tags::normalisieren($felder['tags'], $this->plugin()->tagVorschlaege()) : null;
+        $tags = array_key_exists('tags', $felder) ? Tags::normalisieren($felder['tags'], $this->plugin()->tagVorschlaege($this->q)) : null;
         $tagsDazu = !empty($this->getRequestBody($request)['tags_hinzufuegen']);
         if (isset($exifFelder['datetime']) && $exifFelder['datetime'] !== ''
             && !preg_match('/^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}$/', (string) $exifFelder['datetime'])) {
@@ -386,6 +534,7 @@ class ApiController extends AbstractApiController
     public function optimieren(ServerRequestInterface $request): ResponseInterface
     {
         $this->start($request, true);
+        $this->nichtInAblage();
         $pfade = $this->pfade($request);
         $body = $this->getRequestBody($request);
         $max = max(800, min(8000, (int) ($body['max'] ?? 3000)));
@@ -509,6 +658,7 @@ class ApiController extends AbstractApiController
     public function konvertieren(ServerRequestInterface $request): ResponseInterface
     {
         $this->start($request, true);
+        $this->nichtInAblage();
         $konverter = $this->plugin()->konverter();
         @set_time_limit(300);
         $ergebnis = [];
@@ -532,6 +682,7 @@ class ApiController extends AbstractApiController
     public function wiederherstellen(ServerRequestInterface $request): ResponseInterface
     {
         $this->start($request, true);
+        $this->nichtInAblage();
         $ergebnis = [];
         $pfade = $this->pfade($request);
         $j = $this->vorgang('wiederherstellen', (count($pfade) === 1 ? basename($pfade[0]) : count($pfade) . ' Bilder') . ': Original aus _original zurückgeholt');
@@ -569,6 +720,9 @@ class ApiController extends AbstractApiController
         $this->start($request, false);
         $rel = (string) ($request->getQueryParams()['pfad'] ?? '');
         $this->dateiPfad($rel);
+        if ($this->ablage()) {
+            return ApiResponse::create([]);
+        }
 
         return ApiResponse::create($this->plugin()->verweise()->finde($this->q, $rel));
     }
@@ -593,6 +747,11 @@ class ApiController extends AbstractApiController
         }
         if (file_exists($ziel)) {
             throw new ValidationException("«$name» gibt es in diesem Ordner schon.");
+        }
+        if ($this->ablage()) {
+            $this->verschiebeMitBeilagen($abs, $ziel);
+
+            return ApiResponse::create(['neu' => $this->rel($ziel), 'verweise' => 0, 'vorgang' => null]);
         }
         $j = $this->vorgang('umbenennen', basename($abs) . " → $name");
         foreach ([$abs, $ziel, "$abs.meta.yaml", "$ziel.meta.yaml", dirname($abs) . '/media_order.yaml'] as $f) {
@@ -631,9 +790,22 @@ class ApiController extends AbstractApiController
     {
         $this->start($request, true);
         $pfade = $this->pfade($request);
-        $j = $this->vorgang('papierkorb', (count($pfade) === 1 ? basename($pfade[0]) : count($pfade) . ' Dateien') . ' in den Papierkorb gelegt');
         $ok = 0;
         $fehler = [];
+        if ($this->ablage()) {
+            $stempel = date('Ymd-His');
+            foreach ($pfade as $rel) {
+                try {
+                    $this->inPapierkorb($this->dateiPfad($rel), $stempel);
+                    $ok++;
+                } catch (\Throwable $e) {
+                    $fehler[] = basename($rel) . ': ' . $e->getMessage();
+                }
+            }
+
+            return ApiResponse::create(['entfernt' => $ok, 'fehler' => $fehler, 'vorgang' => null]);
+        }
+        $j = $this->vorgang('papierkorb', (count($pfade) === 1 ? basename($pfade[0]) : count($pfade) . ' Dateien') . ' in den Papierkorb gelegt');
         foreach ($pfade as $rel) {
             try {
                 $abs = $this->dateiPfad($rel);
@@ -686,6 +858,23 @@ class ApiController extends AbstractApiController
         }
         $zielRel = $this->rel($zielDir);
         $pfade = $this->pfade($request);
+        if ($this->ablage()) {
+            $neu = [];
+            $fehler = [];
+            foreach ($pfade as $rel) {
+                try {
+                    $abs = $this->dateiPfad($rel);
+                    if (dirname($abs) !== $zielDir) {
+                        $this->verschiebeMitBeilagen($abs, $zielDir . '/' . basename($abs));
+                        $neu[] = $this->rel($zielDir . '/' . basename($abs));
+                    }
+                } catch (\Throwable $e) {
+                    $fehler[] = basename($rel) . ': ' . $e->getMessage();
+                }
+            }
+
+            return ApiResponse::create(['verschoben' => count($neu), 'neu' => $neu, 'ziel' => $zielRel, 'verweise' => 0, 'fehler' => $fehler, 'vorgang' => null]);
+        }
         $j = $this->vorgang('verschieben', (count($pfade) === 1 ? basename($pfade[0]) : count($pfade) . ' Dateien') . ' verschoben nach ' . ($zielRel ?: 'Mediathek'));
         $neu = [];
         $fehler = [];
@@ -750,6 +939,13 @@ class ApiController extends AbstractApiController
         if (file_exists($neu)) {
             throw new ValidationException("«$name» gibt es hier schon.");
         }
+        if ($this->ablage()) {
+            if (!rename($alt, $neu)) {
+                throw new ValidationException('Der Ordner liess sich nicht umbenennen.');
+            }
+
+            return ApiResponse::create(['ordner' => $this->rel($neu), 'verweise' => 0, 'vorgang' => null]);
+        }
         if (!str_contains($altRel, '/') && $this->plugin()->bereichZugang($name) !== null) {
             throw new ValidationException("«$name» ist ein Bereich der Downloadseite.");
         }
@@ -796,7 +992,16 @@ class ApiController extends AbstractApiController
         $ordner[] = $dir;
         $sichtbar = count(array_filter($dateien, fn ($f) => !str_contains($f, '/_original/') && $this->plugin()->istSichtbar(basename($f), 'medien')));
         if (!empty($body['pruefen'])) {
-            return ApiResponse::create(['dateien' => $sichtbar, 'bytes' => $bytes, 'verwendet' => $this->plugin()->verweise()->ordnerAnzahl($rel)]);
+            return ApiResponse::create(['dateien' => $sichtbar, 'bytes' => $bytes, 'verwendet' => $this->ablage() ? 0 : $this->plugin()->verweise()->ordnerAnzahl($rel)]);
+        }
+        if ($this->ablage()) {
+            try {
+                $this->inPapierkorb($dir, date('Ymd-His'));
+            } catch (\RuntimeException $e) {
+                throw new ValidationException('Der Ordner ' . $e->getMessage() . '.');
+            }
+
+            return ApiResponse::create(['entfernt' => $sichtbar, 'vorgang' => null]);
         }
         $max = (int) $this->plugin()->cfg('verlauf.max_mb', 1000);
         if ($max > 0 && $bytes > $max * 1048576) {
@@ -834,7 +1039,7 @@ class ApiController extends AbstractApiController
         if ($rel === '') {
             throw new ValidationException('Die Mediathek selbst lässt sich nicht ändern.');
         }
-        if (!str_contains($rel, '/') && $this->plugin()->bereichZugang($rel) !== null) {
+        if ($this->q === 'medien' && !str_contains($rel, '/') && $this->plugin()->bereichZugang($rel) !== null) {
             throw new ValidationException("«$rel» ist ein Bereich der Downloadseite; zuerst in den Einstellungen ändern.");
         }
         if (!is_writable(dirname($abs)) || !is_writable($abs)) {
@@ -858,11 +1063,11 @@ class ApiController extends AbstractApiController
     /** Vorhandener, sichtbarer Ordner der Mediathek (nicht in Seitenordnern) -> absoluter Pfad. */
     private function medienOrdner(string $rel): string
     {
-        if ($this->q !== 'medien') {
+        if ($this->q === 'seiten') {
             throw new ValidationException('Das geht nur in der Mediathek.');
         }
         $rel = trim(str_replace('\\', '/', $rel), '/');
-        $abs = $this->plugin()->pfad($rel, 'medien');
+        $abs = $this->plugin()->pfad($rel, $this->q);
         $segmente = $rel === '' ? [] : explode('/', $rel);
         if (!$abs || !is_dir($abs) || array_filter($segmente, fn ($s) => $s === '' || $s[0] === '.' || $this->plugin()->ausgeblendet($s))) {
             throw new ValidationException('Diesen Ordner gibt es nicht.');
@@ -889,6 +1094,7 @@ class ApiController extends AbstractApiController
     public function kopieren(ServerRequestInterface $request): ResponseInterface
     {
         $this->start($request, true);
+        $this->nichtInAblage();
         $this->requirePermission($request, 'api.media.write');
         $body = $this->getRequestBody($request);
         $zielRel = trim(str_replace('\\', '/', (string) ($body['ziel'] ?? '')), '/');
