@@ -483,7 +483,8 @@ class MediaorganizerPlugin extends Plugin
     {
         $q = ['q' => $quelle, 'p' => $rel, 's' => $this->stromSignatur($quelle, $rel, time() + self::STROM_STUNDEN * 3600)] + ($download ? ['d' => 1] : []);
 
-        return rtrim((string) $this->grav['uri']->rootUrl(false), '/') . self::STROM_PFAD . '?' . http_build_query($q);
+        // relativ zum Grav-Ordner; der Aufrufer setzt die Adresse der Website davor (im Admin window.__GRAV_API_SERVER_URL)
+        return self::STROM_PFAD . '?' . http_build_query($q);
     }
 
     /** /mediaorganizer-strom?q=<quelle>&p=<pfad>&s=<signatur>[&d=1] – nur Videos, nur mit gueltiger Signatur */

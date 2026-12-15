@@ -458,6 +458,9 @@ class ApiController extends AbstractApiController
         $pfade = $this->pfade($request);
         $felder = (array) ($this->getRequestBody($request)['felder'] ?? []);
         $exifFelder = array_intersect_key($felder, Exif::EDITIERBAR);
+        if ($exifFelder && $this->ablage()) {
+            throw new ValidationException('EXIF-Felder gibt es in dieser Ablage nicht.');
+        }
         $metaFelder = array_intersect_key($felder, array_flip(self::META_FELDER));
         // Tags: Liste in der .meta.yaml; bei mehreren Dateien auf Wunsch zu den vorhandenen hinzufuegen
         $tags = array_key_exists('tags', $felder) ? Tags::normalisieren($felder['tags'], $this->plugin()->tagVorschlaege($this->q)) : null;

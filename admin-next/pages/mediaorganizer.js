@@ -518,6 +518,9 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             this.$('.seitentitel').textContent = this.#tree.name;
             this._konv = this.#tree.konvertierung || null;
             this._wurzelName = this.#tree.name;
+            this._pfadZeichnen();   // der Name der Wurzel steht in der Pfadzeile
+            if (!this.#sel.size && this.#items) this._detailZeichnen();   // … und im Detailbereich ohne Auswahl
+            this.$('.hoch').hidden = this._zusatz;   // in Ablagen legt ein anderes Werkzeug die Dateien ab
             if (!this.#prefs.offen.length) this.#prefs.offen = [''];
             this._baumZeichnen();
         } catch (e) { this.$('.baumliste').innerHTML = `<p class="leer">${this.esc(e.message)}</p>`; }
@@ -888,7 +891,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
         if (!g.length) {
             const l = this._liste || [];
             const zone = this._hochladenErlaubt() ? `<div class="ablage" tabindex="0" role="button"><strong>⬆ Dateien hochladen</strong><span>Hierher ziehen oder antippen.<br>Sie landen in «${this.esc(this._ordner || this._wurzelName || 'Medien')}».</span></div>` : '';
-            d.innerHTML = `<h3>${this.esc(this._wurzelName || 'Medien')}</h3>${zone}<p class="leise">Datei anklicken für Details. Strg/⌘-Klick oder Umschalt-Klick wählt mehrere Dateien für Massenbearbeitung, ZIP oder Optimierung. Doppelklick oder Enter öffnet ein Bild im Vollbild bzw. lädt eine andere Datei herunter.</p>
+            d.innerHTML = `<h3>${this.esc(this._wurzelName || 'Medien')}</h3>${zone}${this._zusatz ? '<p class="leise">Datei anklicken für Details und zum Abspielen. Strg/⌘-Klick oder Umschalt-Klick wählt mehrere Dateien, um sie gemeinsam zu beschriften, zu verschieben oder in den Papierkorb zu legen.</p>' : `<p class="leise">Datei anklicken für Details. Strg/⌘-Klick oder Umschalt-Klick wählt mehrere Dateien für Massenbearbeitung, ZIP oder Optimierung. Doppelklick oder Enter öffnet ein Bild im Vollbild bzw. lädt eine andere Datei herunter.</p>`}
                 ${this._quelle !== 'seiten' && this._ordner && !this._istBereich(this._ordner) ? '<div class="knoepfe ordnerknoepfe"><button class="btn ordnerumben">Ordner umbenennen…</button><button class="btn warn ordnerweg">Ordner in den Papierkorb</button></div>' : ''}
                 ${l.length && !this._zusatz ? `<div class="knoepfe"><button class="btn zipordner">Ordner als ZIP${this.#prefs.rekursiv ? ' (inkl. Unterordner)' : ''}</button></div>` : ''}`;
             d.querySelector('.ordnerumben')?.addEventListener('click', () => this._ordnerUmbenennen());
@@ -928,7 +931,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
               ${x.belichtung || x.blende || x.iso ? `<dt>Belichtung</dt><dd>${this.esc([x.belichtung, x.blende, x.iso ? `ISO ${x.iso}` : '', x.brennweite].filter(Boolean).join(' · '))}</dd>` : ''}
               ${x.gps ? `<dt>Ort</dt><dd><a href="https://map.geo.admin.ch/?swisssearch=${x.gps[0]},${x.gps[1]}&zoom=10" target="_blank" rel="noopener">${x.gps[0]}, ${x.gps[1]}</a></dd>` : ''}
             </dl>
-            <h3>Mediathek-Texte</h3>
+            <h3>${this._zusatz ? 'Texte' : 'Mediathek-Texte'}</h3>
             ${META_FELDER.map(([k, t]) => `<div class="feld einzeln"><label for="f-${k}">${t}</label>${k === 'caption' ? `<textarea id="f-${k}" data-f="${k}">${this.esc(i[k] || '')}</textarea>` : `<input type="text" id="f-${k}" data-f="${k}" value="${this.esc(i[k] || '')}">`}</div>`).join('')}${this._tagFeld(i)}
             <h3>EXIF</h3>
             ${this._exifOk(i) ? EXIF_FELDER.map(([k, t]) => `<div class="feld einzeln"><label for="f-${k}">${t}</label><input type="text" id="f-${k}" data-f="${k}" value="${this.esc(x[k] || '')}" ${k === 'datetime' ? 'placeholder="JJJJ:MM:TT hh:mm:ss"' : ''}></div>`).join('') : `<p class="hinweis">EXIF lässt sich bei ${this.esc(i.ext)} nicht bearbeiten (nur WebP und JPEG)${this._konvOk(i) ? ' – nach dem Konvertieren schon' : ''}.</p>`}
@@ -989,7 +992,7 @@ details summary { cursor: pointer; color: var(--akzent); margin: .8rem 0 .4rem; 
             <p class="leise" style="margin:0">${this.esc(i.path)}</p>
             <h3>Eigenschaften</h3>
             <dl><dt>Typ</dt><dd>${this.esc(i.ext)}</dd>${i.typ === 'video' ? `<dt>Dauer</dt><dd class="vdauer">${i.dauer ? this.dauer(i.dauer) : '–'}</dd><dt>Bild</dt><dd class="vbild">${i.width ? `${i.width} × ${i.height}` : '–'}</dd>` : ''}<dt>Dateigrösse</dt><dd>${this.mb(i.size)}</dd><dt>Geändert</dt><dd>${this.unixDatum(i.mtime)}</dd></dl>
-            <h3>Mediathek-Texte</h3>
+            <h3>${this._zusatz ? 'Texte' : 'Mediathek-Texte'}</h3>
             ${META_FELDER.map(([k, t]) => `<div class="feld einzeln"><label for="f-${k}">${t}</label>${k === 'caption' ? `<textarea id="f-${k}" data-f="${k}">${this.esc(i[k] || '')}</textarea>` : `<input type="text" id="f-${k}" data-f="${k}" value="${this.esc(i[k] || '')}">`}</div>`).join('')}${this._tagFeld(i)}
             <div class="knoepfe"><button class="btn voll speichern" disabled>Speichern</button></div>
             <h3>Aktionen</h3>
