@@ -392,7 +392,16 @@ class MediaorganizerPlugin extends Plugin
             return $this->ablageRoot($q);
         }
 
-        return (string) realpath((string) $this->grav['locator']->findResource(self::QUELLEN[$q], true));
+        $abs = (string) $this->grav['locator']->findResource(self::QUELLEN[$q], true);
+        if ($abs === '' && $q === 'medien') {
+            // Website ohne Mediathek (user/media fehlt): anlegen, damit das Medienarchiv nicht ins Leere greift
+            $abs = (string) $this->grav['locator']->findResource(self::QUELLEN[$q], true, true);
+            if ($abs !== '' && !is_dir($abs)) {
+                @mkdir($abs, 0755, true);
+            }
+        }
+
+        return (string) realpath($abs);
     }
 
     /* ---------------- Zusaetzliche Ablagen (seit 1.8.0) ---------------- */
